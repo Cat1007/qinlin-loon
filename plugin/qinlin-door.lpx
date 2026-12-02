@@ -34,7 +34,7 @@ hostname = door.local, mobileapi3.qinlinkeji.com
 [Script:qinlin-primitive.js]
 /*
  * 亲邻开门 · 单文件引擎（build.js 生成，勿手改）
- * 生成时间：2026-12-02T17:40:04.211Z
+ * 生成时间：2026-12-02T17:40:13.203Z
  * 模式：partial（缺 AES/短信密钥，仅演示可用）
  */
 var module = { exports: {} };
