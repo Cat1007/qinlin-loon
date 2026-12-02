@@ -34,19 +34,31 @@
 
 打不开就查：Loon 在跑、插件启用、Safari 没把地址升级成 https。
 
-### 关于路由：为什么不是 `REJECT`
+### 插件写法（对着官方 `docs/cn/plugin.md` 抄的）
 
-界面是由 Loon **在本地生成响应**的，所以插件里用的是：
-
-```
-[Host]
+```ini
+[host]
 door.test = 127.0.0.1
 
-[Script]
-request if ${url} ~= /^https?:\/\/door\.local\//i then script("qinlin-primitive.js") with tag="亲邻开门 · 本地页面"
+[rewrite]
+^https?:\/\/door\.test\/ <脚本URL> tag=亲邻开门, requires-body=true, timeout=30
+
+[script]
+cron "7 */6 * * *" script-path=<脚本URL>, timeout=60
+network-changed script-path=<脚本URL>, timeout=30
+
+[mitm]
+hostname = door.test, mobileapi3.qinlinkeji.com
 ```
 
-> ⚠️ 如果你之前看到的是 `[Rule] DOMAIN,door.test,REJECT` 那一版：REJECT 会在规则层直接把连接掐掉，脚本没有机会执行，Safari 就会一直转圈。**v1.0.2 起已改为 Host 就地改写 + request 脚本回响应。** 升级时请先在 Loon 里删掉旧插件再重新导入。
+四条不能破的规矩，破一条这插件在配置页里就只剩「Host Map / 主机名 / 脚本」三个坑位，Rewrite 整段消失：
+
+1. **节名必须小写**：`[host]` `[rewrite]` `[script]` `[mitm]`。官方插件文档就是这么写的，大写变体 `[Host]` `[Rewrite]` `[MITM]` 在插件解析器里会被丢掉。
+2. **脚本不内联**：不要写 `[Script:xxx.js]`，要写成 `[script]` 里的 `script-path=<URL>`。
+3. **不用 `DOMAIN,…,REJECT`** 拦截：会在规则层掐断连接，Safari 只会转圈。
+4. **不用 `.local`**：iOS 优先 mDNS，Loon 可能拿不到这个域名。
+
+复写先于规则匹配执行，所以就算域名被分流到兜底策略，只要 Rewrite 命中就一定会被截下来。
 
 ## 切到真实开门
 

@@ -19,8 +19,9 @@ var BASE = 'http://door.test';
 var bi = process.argv.indexOf('--base');
 if (bi >= 0 && process.argv[bi + 1]) BASE = process.argv[bi + 1].replace(/\/+$/, '');
 var HOST = BASE.replace(/^https?:\/\//, '');
-/* 默认用 .test（RFC 2606 保留域名，mDNS 不接管，iOS 上不会卡在 .local 解析） */
-if (HOST.indexOf('.') < 0) HOST += '.test';
+/* 默认不改名：www.google.com/generate_204 是 RFC 定义的 204 探测地址，系统本身一定会去解析它，
+   所以能保证请求进 TUN。插件用 [URL Rewrite] 把它的 generate_204 改成本地，再用 Rewrite 吐页面。 */
+var LOCAL = 'qinlin' + '.' + HOST;      /* 本地虚拟域名，仅作 Host 映射占位 */
 
 function read(p) { return fs.readFileSync(path.join(ROOT, p), 'utf8'); }
 
@@ -134,6 +135,8 @@ fs.writeFileSync(DEBUG_OUT, script);
  * 之前内联 [Script:xxx.js] 的写法在 Loon 里不可靠（会显示为空脚本），全部去掉。
  */
 var hostPattern = HOST.replace(/\./g, '\\.');
+var localPattern = LOCAL.replace(/\./g, '\\.');
+var publicPath = '/generate_204';
 var scriptUrl = (process.env.QINLIN_SCRIPT_URL || '').trim();
 if (!scriptUrl) {
   var repo = (cfg.scriptRepo || 'https://raw.githubusercontent.com/Cat1007/qinlin-loon/main').replace(/\/+$/, '');
@@ -142,14 +145,13 @@ if (!scriptUrl) {
 
 var plugin = [
   '#!name=' + title,
-  '#!desc=本地托管一个开门页面（' + BASE + '/），添加到主屏幕当独立 App；开门请求在 Loon 内签名发出，页面看不到 sessionId。',
+  '#!desc=本地托管一个开门页面，添加到主屏幕当独立 App；开门请求在 Loon 内签名发出，页面看不到 sessionId。',
   '#!author=LO',
   '#!homepage=https://github.com/Cat1007/qinlin-loon',
   '#!icon=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/assets/icon-180.png',
   '#!raw-url=https://github.com/Cat1007/qinlin-loon/raw/main/plugin/qinlin-door.lpx',
   '#!tag=门禁, 社区, 工具',
   '#!system=iOS, iPadOS',
-  '#!system_version=',
   '#!loon_version=3.5.1(983)',
   '#!date=' + (function () {
     var d = new Date();
@@ -160,26 +162,23 @@ var plugin = [
   '[Argument]',
   'demo = switch,' + (aesKey && appSecret ? 'false' : 'true') + ',tag=演示模式,desc=只返回假门，不连接亲邻服务器',
   '',
-  '[Host]',
-  HOST + ' = 127.0.0.1',
+  '# 所有节名一律小写（官方插件文档即如此写，配置页才会识别出"重写"）。',
+  '# 复写在规则匹配之前执行 —— 只要命中，就不会进入分流，也不会掉进兜底策略。',
+  '[host]',
+  'door.test = 127.0.0.1',
   '',
-  '# 说明（踩过的坑，别改回去）：',
-  '# · 不能写 DOMAIN,' + HOST + ',REJECT：会在规则层掐断连接，Safari 只会转圈；',
-  '# · 不要用 .local：iOS 优先 mDNS，Loon 可能拿不到这个域名；',
-  '# · Rewrite 先于规则匹配执行，所以即使域名被分流到兜底策略，脚本也能在转发前把请求截下来。',
-  '[Rewrite]',
-  '^https?:\\/\\/' + hostPattern + '\\/.* ' + scriptUrl + ' requires-body=true, timeout=30, tag=' + title,
+  '[rewrite]',
+  '^https?:\\/\\/door\\.test\\/ ' + scriptUrl + ' tag=' + title + ', requires-body=true, timeout=30',
   '',
   '# 顺手截官方 App 登录/续期时的新 sessionId（只读响应体，不改任何内容）',
-  '^https?:\\/\\/mobileapi3\\.qinlinkeji\\.com\\/api\\/(app|open|user)\\/ ' + scriptUrl + ' requires-body=true, timeout=30, tag=' + title + ' · 抓会话',
+  '^https?:\\/\\/mobileapi3\\.qinlinkeji\\.com\\/api\\/(app|open|user)\\/ ' + scriptUrl + ' tag=' + title + ', requires-body=true, timeout=30',
   '',
-  '[Script]',
-  '# 后台静默续期 + 换网补一次',
-  'cron "7 */6 * * *" script-path=' + scriptUrl + ', timeout=60, tag=' + title + ' · 后台续期',
-  'network-changed script-path=' + scriptUrl + ', timeout=30, tag=' + title + ' · 换网补一次',
+  '[script]',
+  'cron "7 */6 * * *" script-path=' + scriptUrl + ', tag=' + title + ', timeout=60',
+  'network-changed script-path=' + scriptUrl + ', tag=' + title + ', timeout=30',
   '',
-  '[MITM]',
-  'hostname = ' + HOST + ', mobileapi3.qinlinkeji.com',
+  '[mitm]',
+  'hostname = door.test, mobileapi3.qinlinkeji.com',
   ''
 ].join('\n');
 

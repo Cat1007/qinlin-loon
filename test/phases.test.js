@@ -62,18 +62,22 @@ assert.strictEqual(Object.keys(sniff.__done).length, 0, 'response 阶段应原�
 var cron = run({});
 assert.ok(!cron.__done || cron.__done.response === undefined, 'cron 阶段不应生成任何响应');
 
-/* 6. 插件本身：外置脚本 + Rewrite 拦截，且没有任何内联脚本段 */
+/* 6. 插件本身：节名小节、脚本外置、无内联段 */
 var plug = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'qinlin-door.lpx'), 'utf8');
-var live = plug.split('\n').filter(function (l) { return l.trim() && l.trim().indexOf('#') !== 0; }).join('\n');
 
-assert.ok(/^\[Host\]\ndoor\.test = 127\.0\.0\.1/m.test(plug), '插件必须有 [Host] door.test = 127.0.0.1');
-assert.ok(/^\[Rewrite\]$/m.test(plug), '插件必须有 [Rewrite] 段（缺段头整行会被忽略）');
-assert.ok(/^\[Script\]$/m.test(plug), '插件必须有 [Script] 段');
-assert.ok(/^\[MITM\]$/mi.test(plug), '[MITM] 段名要写成大写（与官方样例一致）');
-assert.ok(/qinlin-primitive\.js/.test(plug), '脚本必须以 URL 形式外置引用');
-assert.ok(plug.indexOf('[Script:') < 0, '不能再内联 [Script:xxx.js]（Loon 里会显示为空）');
-assert.ok(live.indexOf('REJECT') < 0, '生效配置里不能出现 REJECT（会掐断连接，Safari 一直转圈）');
-assert.ok(Buffer.byteLength(plug, 'utf8') < 8000, '插件本体应保持精简（脚本不内联）');
+['[Argument]', '[host]', '[rewrite]', '[script]', '[mitm]'].forEach(function (sec) {
+  var line = plug.split('\n').filter(function (l) { return l.trim().toLowerCase() === sec.toLowerCase(); });
+  assert.strictEqual(line.length, 1, '必须有且仅有一个 ' + sec + ' 节');
+  assert.strictEqual(line[0], sec, sec + ' 必须写成小写形式（Loon 插件解析器只认小写节名）');
+});
+
+var live = plug.split('\n').filter(function (l) { return l.trim() && l.trim().indexOf('#') !== 0; }).join('\n');
+assert.ok(/^\[rewrite\]\n\^https\?:\\\/\\\/door\\\.test\\\/ /m.test(plug), '[rewrite] 必须用 URL 正则 + 脚本地址');
+assert.ok(/script-path=https:\/\/raw\.githubusercontent\.com/.test(plug), '[script] 必须用 script-path 外置');
+assert.ok(plug.indexOf('[Script:') < 0, '不能内联 [Script:xxx.js]（Loon 里会显示为空）');
+assert.ok(live.indexOf('REJECT') < 0, '生效配置里不能出现 REJECT（会掐断连接）');
+assert.ok(live.indexOf('[URL Rewrite]') < 0 && live.indexOf('[Host]') < 0, '不能出现大写的节名变体');
+assert.ok(Buffer.byteLength(plug, 'utf8') < 4000, '插件本体应保持精简（脚本不内联）');
 
 /* 7. 外置脚本可以独立跑起来（证明发布出去的那份是完整可用的） */
 var ext = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'qinlin-primitive.js'), 'utf8');
@@ -99,5 +103,5 @@ var extApi = runExt('http://door.test/api/state');
 assert.strictEqual(JSON.parse(extApi.__done.response.body).doors.length > 0, true, '外置脚本：接口应返回演示门');
 
 console.log('✔ 三时机分派全部正确（首页 / 接口 / 放行 / 嗅探 / 定时）');
-console.log('✔ 插件结构正确（Host + Rewrite + 外置脚本，无 REJECT、无内联）');
+console.log('✔ 插件结构正确（小写节名 [host]/[rewrite]/[script]/[mitm]，脚本外置，无 REJECT、无内联）');
 console.log('✔ 外置脚本可独立运行（首页 / 接口）');

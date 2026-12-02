@@ -1,35 +1,31 @@
 #!name=亲邻开门
-#!desc=本地托管一个开门页面（http://door.test/），添加到主屏幕当独立 App；开门请求在 Loon 内签名发出，页面看不到 sessionId。
+#!desc=本地托管一个开门页面，添加到主屏幕当独立 App；开门请求在 Loon 内签名发出，页面看不到 sessionId。
 #!author=LO
 #!homepage=https://github.com/Cat1007/qinlin-loon
 #!icon=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/assets/icon-180.png
 #!raw-url=https://github.com/Cat1007/qinlin-loon/raw/main/plugin/qinlin-door.lpx
 #!tag=门禁, 社区, 工具
 #!system=iOS, iPadOS
-#!system_version=
 #!loon_version=3.5.1(983)
-#!date=2026-12-03 01:52:48
+#!date=2026-12-03 01:56:17
 
 [Argument]
 demo = switch,true,tag=演示模式,desc=只返回假门，不连接亲邻服务器
 
-[Host]
+# 所有节名一律小写（官方插件文档即如此写，配置页才会识别出"重写"）。
+# 复写在规则匹配之前执行 —— 只要命中，就不会进入分流，也不会掉进兜底策略。
+[host]
 door.test = 127.0.0.1
 
-# 说明（踩过的坑，别改回去）：
-# · 不能写 DOMAIN,door.test,REJECT：会在规则层掐断连接，Safari 只会转圈；
-# · 不要用 .local：iOS 优先 mDNS，Loon 可能拿不到这个域名；
-# · Rewrite 先于规则匹配执行，所以即使域名被分流到兜底策略，脚本也能在转发前把请求截下来。
-[Rewrite]
-^https?:\/\/door\.test\/.* https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js requires-body=true, timeout=30, tag=亲邻开门
+[rewrite]
+^https?:\/\/door\.test\/ https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js tag=亲邻开门, requires-body=true, timeout=30
 
 # 顺手截官方 App 登录/续期时的新 sessionId（只读响应体，不改任何内容）
-^https?:\/\/mobileapi3\.qinlinkeji\.com\/api\/(app|open|user)\/ https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js requires-body=true, timeout=30, tag=亲邻开门 · 抓会话
+^https?:\/\/mobileapi3\.qinlinkeji\.com\/api\/(app|open|user)\/ https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js tag=亲邻开门, requires-body=true, timeout=30
 
-[Script]
-# 后台静默续期 + 换网补一次
-cron "7 */6 * * *" script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, timeout=60, tag=亲邻开门 · 后台续期
-network-changed script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, timeout=30, tag=亲邻开门 · 换网补一次
+[script]
+cron "7 */6 * * *" script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, tag=亲邻开门, timeout=60
+network-changed script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, tag=亲邻开门, timeout=30
 
-[MITM]
+[mitm]
 hostname = door.test, mobileapi3.qinlinkeji.com
