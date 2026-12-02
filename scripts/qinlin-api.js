@@ -507,6 +507,15 @@ function cronHandler() {
 
 /* ---------------- 静态页（模板由构建脚本注入 core.TEMPLATE） ---------------- */
 
+/* 同一套 [Script] 被 request / response / cron 三种时机触发，靠全局对象区分 */
+function phase() {
+  try {
+    if (typeof $request !== 'undefined' && $request && $request.url) return 'request';
+    if (typeof $response !== 'undefined' && $response) return 'response';
+  } catch (e) {}
+  return 'cron';
+}
+
 var _csp = null;
 function cspSupported() {
   if (_csp !== null) return _csp;

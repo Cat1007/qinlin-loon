@@ -15,10 +15,14 @@ demo = switch,true,type=boolean,tag=演示模式,desc=只返回假门，不连�
 [General]
 bypass-tun = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,*.local
 
-[Rule]
-DOMAIN,door.local,REJECT
+# 注意：这里不能写 DOMAIN,door.local,REJECT。REJECT 会在本地直接把请求掐断（Safari 表现为一直转圈），
+# 脚本根本没机会运行。正确做法是 [Host] 就地改写 + 一条能命中所有路径的 request 脚本在里面回响应。
+[Host]
+door.local = 127.0.0.1
 
 [Script]
+# 本地界面总入口：先于任何其他脚本命中（必须是 URL Guard，否则 response 脚本无效）
+request if ${url} ~= /^https?:\/\/door\.local\//i then script("qinlin-primitive.js") with tag="亲邻开门 · 本地页面"
 network-changed then script("qinlin-primitive.js") with tag="亲邻开门 · 保活"
 cron "7 */6 * * *" then script("qinlin-primitive.js") with tag="亲邻开门 · 后台续期", timeout=60
 # 上面一条是后台静默执行：每 6 小时第 7 分钟续一次会话（滑动过期，访问即延期），顺手刷新门列表
@@ -30,7 +34,7 @@ hostname = door.local, mobileapi3.qinlinkeji.com
 [Script:qinlin-primitive.js]
 /*
  * 亲邻开门 · 单文件引擎（build.js 生成，勿手改）
- * 生成时间：2026-12-02T17:35:50.415Z
+ * 生成时间：2026-12-02T17:40:04.211Z
  * 模式：partial（缺 AES/短信密钥，仅演示可用）
  */
 var module = { exports: {} };
@@ -984,6 +988,15 @@ function cronHandler() {
 
 /* ---------------- 静态页（模板由构建脚本注入 core.TEMPLATE） ---------------- */
 
+/* 同一套 [Script] 被 request / response / cron 三种时机触发，靠全局对象区分 */
+function phase() {
+  try {
+    if (typeof $request !== 'undefined' && $request && $request.url) return 'request';
+    if (typeof $response !== 'undefined' && $response) return 'response';
+  } catch (e) {}
+  return 'cron';
+}
+
 var _csp = null;
 function cspSupported() {
   if (_csp !== null) return _csp;
@@ -1035,16 +1048,13 @@ module.exports = {
 
 var api = module.exports;
 
-var BOT = /^https?:\/\/door\.local(\/|:|$)/i;
+var BOT = new RegExp("^https?:\\/\\/" + "door.local" + "(\\/|:|$)", "i");
 
-if (typeof $request !== "undefined") {
-  var u = String($request.url || "");
-  if (BOT.test(u)) {
-    if (/\/api\//i.test(u)) { api.routeApi($request); }
-    else { api.serveStatic($request); }
-  } else if (typeof $response !== "undefined") {
-    api.sniffHandler();
-  } else {
-    api.cronHandler();
-  }
+/* 一个脚本挂三种时机：本地域名 → 页面/接口；带 $response → 抓会话；其余 → cron */
+if (typeof $request !== "undefined" && $request && $request.url && BOT.test(String($request.url))) {
+  if (String($request.url).indexOf("/api/") >= 0) { api.routeApi($request); } else { api.serveStatic($request); }
+} else if (typeof $response !== "undefined" && $response) {
+  api.sniffHandler();
+} else {
+  api.cronHandler();
 }

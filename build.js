@@ -105,19 +105,17 @@ var script =
   apiSrc + '\n' +
   'var api = module.exports;\n' +
   '\n' +
-  'var BOT = /^https?:\\/\\/' + HOST.replace(/\./g, '\\.') + '(\\/|:|$)/i;\n' +
+  'var BOT = new RegExp("^https?:\\\\/\\\\/" + ' + JSON.stringify(HOST.replace(/\\./g, '\\\\.')) + ' + "(\\\\/|:|$)", "i");\n' +
   '\n' +
-  'if (typeof $request !== "undefined") {\n' +
-  '  var u = String($request.url || "");\n' +
-  '  if (BOT.test(u)) {\n' +
-  '    if (/\\/api\\//i.test(u)) { api.routeApi($request); }\n' +
-  '    else { api.serveStatic($request); }\n' +
-  '  } else if (typeof $response !== "undefined") {\n' +
-  '    api.sniffHandler();\n' +
-  '  } else {\n' +
-  '    api.cronHandler();\n' +
-  '  }\n' +
-  '}\n';
+  '/* 一个脚本挂三种时机：本地域名 → 页面/接口；带 $response → 抓会话；其余 → cron */\n' +
+  'if (typeof $request !== "undefined" && $request && $request.url && BOT.test(String($request.url))) {\n' +
+  '  if (String($request.url).indexOf("/api/") >= 0) { api.routeApi($request); } else { api.serveStatic($request); }\n' +
+  '} else if (typeof $response !== "undefined" && $response) {\n' +
+  '  api.sniffHandler();\n' +
+  '} else {\n' +
+  '  api.cronHandler();\n' +
+  '}'
+
 
 var DEBUG_OUT = path.join(ROOT, '.qinlin-primitive.debug.js');
 fs.writeFileSync(DEBUG_OUT, script);
@@ -141,10 +139,14 @@ var plugin = [
   '[General]',
   'bypass-tun = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,*.local',
   '',
-  '[Rule]',
-  'DOMAIN,' + HOST + ',REJECT',
+  '# 注意：这里不能写 DOMAIN,' + HOST + ',REJECT。REJECT 会在本地直接把请求掐断（Safari 表现为一直转圈），',
+  '# 脚本根本没机会运行。正确做法是 [Host] 就地改写 + 一条能命中所有路径的 request 脚本在里面回响应。',
+  '[Host]',
+  HOST + ' = 127.0.0.1',
   '',
   '[Script]',
+  '# 本地界面总入口：先于任何其他脚本命中（必须是 URL Guard，否则 response 脚本无效）',
+  'request if ${url} ~= /^https?:\\/\\/' + HOST.replace(/\./g, '\\.') + '\\//i then script("__QINLIN_PRIMITIVE__") with tag="亲邻开门 · 本地页面"',
   'network-changed then script("__QINLIN_PRIMITIVE__") with tag="亲邻开门 · 保活"',
   'cron "7 */6 * * *" then script("__QINLIN_PRIMITIVE__") with tag="亲邻开门 · 后台续期", timeout=60',
   '# 上面一条是后台静默执行：每 6 小时第 7 分钟续一次会话（滑动过期，访问即延期），顺手刷新门列表',

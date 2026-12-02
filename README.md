@@ -32,7 +32,21 @@
 4. 分享 → **添加到主屏幕**，打开「作为网页 App 打开」。
 5. 点门 → 「已开门 · 演示回包」，链路通了。
 
-打不开就查：Loon 在跑、插件启用、复写/MitM 开启、Safari 没把地址升级成 https。
+打不开就查：Loon 在跑、插件启用、Safari 没把地址升级成 https。
+
+### 关于路由：为什么不是 `REJECT`
+
+界面是由 Loon **在本地生成响应**的，所以插件里用的是：
+
+```
+[Host]
+door.local = 127.0.0.1
+
+[Script]
+request if ${url} ~= /^https?:\/\/door\.local\//i then script("qinlin-primitive.js") with tag="亲邻开门 · 本地页面"
+```
+
+> ⚠️ 如果你之前看到的是 `[Rule] DOMAIN,door.local,REJECT` 那一版：REJECT 会在规则层直接把连接掐掉，脚本没有机会执行，Safari 就会一直转圈。**v1.0.2 起已改为 Host 就地改写 + request 脚本回响应。** 升级时请先在 Loon 里删掉旧插件再重新导入。
 
 ## 切到真实开门
 
@@ -88,7 +102,7 @@ preview/server.js            本地预览，跑的就是插件里那份脚本
 ## 本地开发
 
 ```bash
-npm test                 # 协议与边界用例
+npm test                 # 协议 / 边界 / 三时机分派（request·response·cron）用例
 node build.js            # 构建 + 自检（含收藏读写）
 node preview/server.js   # http://127.0.0.1:8787
 ```
