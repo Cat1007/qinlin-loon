@@ -22,9 +22,10 @@ bypass-tun = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,*.local
 [Host]
 door.test = 127.0.0.1
 
-# 首页走 Rewrite：request 阶段直接吐 HTML，先于 Script 执行。
-# 这样即使 [Host] 在某些系统上被拿去发 DNS（.local 会被 mDNS 拦住），页面依然出得来。
-request if ${url} ~= /^https?:\/\/door\.test\/(\?.*)?$/i then response.body.mock("html", `<!doctype html>
+# Rewrite 在规则匹配之前执行，所以就算这个域名被分流到兜底策略，这里也能先截下来。
+# 注意：response.body.mock 属于 response 阶段（Loon 在发上游请求之前就生成响应），因此这里必须是 "response if" 而不是 "request if"。
+[Rewrite]
+response if ${url} ~= /^https?:\/\/door\.test\/(\?.*)?$/i then response.body.mock("html", `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -610,7 +611,7 @@ hostname = door.test, mobileapi3.qinlinkeji.com
 [Script:qinlin-primitive.js]
 /*
  * 亲邻开门 · 单文件引擎（build.js 生成，勿手改）
- * 生成时间：2026-12-02T17:46:06.401Z
+ * 生成时间：2026-12-02T17:50:36.202Z
  * 模式：partial（缺 AES/短信密钥，仅演示可用）
  */
 var module = { exports: {} };

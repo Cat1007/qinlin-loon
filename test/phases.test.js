@@ -65,7 +65,8 @@ assert.ok(!cron.__done || cron.__done.response === undefined, 'cron 阶段不应
 /* 6. 插件本身：路由必须是 Host + Rewrite + Script，且绝不能出现会掐断连接的 REJECT 规则 */
 var plug = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'qinlin-door.lpx'), 'utf8');
 assert.ok(/\[Host\]\s*\ndoor\.test = 127\.0\.0\.1/.test(plug), '插件必须有 [Host] door.test = 127.0.0.1');
-assert.ok(/request if \$\{url\} ~= \/\^https\?:.*response\.body\.mock\("html"/.test(plug), '首页必须由 Rewrite 直接返回');
+assert.ok(/^\[Rewrite\]$/m.test(plug), '插件必须有 [Rewrite] 段（没这个段，整行配置会被忽略，页面永远出不来）');
+assert.ok(/^response if \$\{url\} ~= \/\^https\?:.*response\.body\.mock\("html"/m.test(plug), '首页必须由 Rewrite 的 response 阶段 mock 返回（response.body.mock 属于 response 阶段）');
 // 只看真正生效的行（去掉注释），注释里提到 REJECT 是给后来人看的路由说明
 var live = plug.split('\n').filter(function (l) { return l.trim() && l.trim().indexOf('#') !== 0; }).join('\n');
 assert.ok(live.indexOf('REJECT') < 0, '生效配置里不能出现 REJECT（会掐断连接，Safari 一直转圈）');
