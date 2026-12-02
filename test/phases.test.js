@@ -62,16 +62,42 @@ assert.strictEqual(Object.keys(sniff.__done).length, 0, 'response 阶段应原�
 var cron = run({});
 assert.ok(!cron.__done || cron.__done.response === undefined, 'cron 阶段不应生成任何响应');
 
-/* 6. 插件本身：路由必须是 Host + Rewrite + Script，且绝不能出现会掐断连接的 REJECT 规则 */
+/* 6. 插件本身：外置脚本 + Rewrite 拦截，且没有任何内联脚本段 */
 var plug = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'qinlin-door.lpx'), 'utf8');
-assert.ok(/\[Host\]\s*\ndoor\.test = 127\.0\.0\.1/.test(plug), '插件必须有 [Host] door.test = 127.0.0.1');
-assert.ok(/^\[Rewrite\]$/m.test(plug), '插件必须有 [Rewrite] 段（没这个段，整行配置会被忽略，页面永远出不来）');
-assert.ok(/^response if \$\{url\} ~= \/\^https\?:.*response\.body\.mock\("html"/m.test(plug), '首页必须由 Rewrite 的 response 阶段 mock 返回（response.body.mock 属于 response 阶段）');
-// 只看真正生效的行（去掉注释），注释里提到 REJECT 是给后来人看的路由说明
 var live = plug.split('\n').filter(function (l) { return l.trim() && l.trim().indexOf('#') !== 0; }).join('\n');
+
+assert.ok(/^\[Host\]\ndoor\.test = 127\.0\.0\.1/m.test(plug), '插件必须有 [Host] door.test = 127.0.0.1');
+assert.ok(/^\[Rewrite\]$/m.test(plug), '插件必须有 [Rewrite] 段（缺段头整行会被忽略）');
+assert.ok(/^\[Script\]$/m.test(plug), '插件必须有 [Script] 段');
+assert.ok(/^\[MITM\]$/mi.test(plug), '[MITM] 段名要写成大写（与官方样例一致）');
+assert.ok(/qinlin-primitive\.js/.test(plug), '脚本必须以 URL 形式外置引用');
+assert.ok(plug.indexOf('[Script:') < 0, '不能再内联 [Script:xxx.js]（Loon 里会显示为空）');
 assert.ok(live.indexOf('REJECT') < 0, '生效配置里不能出现 REJECT（会掐断连接，Safari 一直转圈）');
-assert.strictEqual(plug.split('`').length % 2, 1, 'Rewrite 的 raw string 反引号必须成对');
-assert.ok(plug.indexOf('apple-mobile-web-app-capable') > 0, 'Rewrite 里必须带完整的 PWA 页面');
+assert.ok(Buffer.byteLength(plug, 'utf8') < 8000, '插件本体应保持精简（脚本不内联）');
+
+/* 7. 外置脚本可以独立跑起来（证明发布出去的那份是完整可用的） */
+var ext = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'qinlin-primitive.js'), 'utf8');
+function runExt(url) {
+  var cache = {};
+  var ctx = {
+    $persistentStore: { read: function (k) { return cache[k]; }, write: function (v, k) { cache[k] = v; return true; } },
+    $utils: { md5: function (s) { return crypto.createHash('md5').update(String(s), 'utf8').digest('hex'); } },
+    console: { log: function () {} },
+    setTimeout: setTimeout, clearTimeout: clearTimeout, $loon: 'iPhone15,2 18.0 3.5.1(1010)',
+    $httpClient: { post: function (o, cb) { cb({ error: 'test' }, null, ''); } },
+    $request: { url: url, method: 'GET', headers: {}, body: '' },
+    $done: function (r) { ctx.__done = r; }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(ext, ctx, { timeout: 5000 });
+  return ctx;
+}
+var extHome = runExt('http://door.test/');
+assert.ok(extHome.__done && extHome.__done.response && extHome.__done.response.status === 200, '外置脚本：首页应返回 200');
+assert.ok(/apple-mobile-web-app-capable/.test(extHome.__done.response.body), '外置脚本：首页应是 PWA');
+var extApi = runExt('http://door.test/api/state');
+assert.strictEqual(JSON.parse(extApi.__done.response.body).doors.length > 0, true, '外置脚本：接口应返回演示门');
 
 console.log('✔ 三时机分派全部正确（首页 / 接口 / 放行 / 嗅探 / 定时）');
-console.log('✔ 插件路由正确（Host + Rewrite + Script，无 REJECT）');
+console.log('✔ 插件结构正确（Host + Rewrite + 外置脚本，无 REJECT、无内联）');
+console.log('✔ 外置脚本可独立运行（首页 / 接口）');

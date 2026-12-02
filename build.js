@@ -127,74 +127,77 @@ var DEBUG_OUT = path.join(ROOT, '.qinlin-primitive.debug.js');
 fs.writeFileSync(DEBUG_OUT, script);
 
 /* ---------- 插件 ---------- */
-/* ---------- 插件：首页用 Rewrite 兜底，API 走 Script ---------- */
+/* ---------- 插件：只做三件事（按 wool_scripts 的成熟写法） ----------
+ *   1. host-map 把 door.test 指向本机，请求才会进 TUN；
+ *   2. script 拦截 door.test 上的任何请求，直接用 $done({response}) 回页面/接口；
+ *   3. 不内联脚本——脚本文件单独发布，Loon 按 URL 拉取。
+ * 之前内联 [Script:xxx.js] 的写法在 Loon 里不可靠（会显示为空脚本），全部去掉。
+ */
 var hostPattern = HOST.replace(/\./g, '\\.');
+var scriptUrl = (process.env.QINLIN_SCRIPT_URL || '').trim();
+if (!scriptUrl) {
+  var repo = (cfg.scriptRepo || 'https://raw.githubusercontent.com/Cat1007/qinlin-loon/main').replace(/\/+$/, '');
+  scriptUrl = repo + '/scripts/qinlin-primitive.js';
+}
 
 var plugin = [
-  '#!name = ' + title,
-  '#!desc = 把官方 App 的开广告、等半天，换成桌面点一下的静默开门。网页界面由 Loon 本地托管（' + BASE + '/），可添加到 iOS 主屏幕当独立 App 用；开门请求在 Loon 内签名发出，页面看不到 sessionId。' + (aesKey && appSecret ? '' : '（当前为演示构建：只返回假门，不会碰真实门锁。）'),
-  '#!author = LO',
-  '#!homepage = https://github.com/Cat1007/qinlin-loon',
-  '#!date = ' + (function () {
+  '#!name=' + title,
+  '#!desc=本地托管一个开门页面（' + BASE + '/），添加到主屏幕当独立 App；开门请求在 Loon 内签名发出，页面看不到 sessionId。',
+  '#!author=LO',
+  '#!homepage=https://github.com/Cat1007/qinlin-loon',
+  '#!icon=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/assets/icon-180.png',
+  '#!raw-url=https://github.com/Cat1007/qinlin-loon/raw/main/plugin/qinlin-door.lpx',
+  '#!tag=门禁, 社区, 工具',
+  '#!system=iOS, iPadOS',
+  '#!system_version=',
+  '#!loon_version=3.5.1(983)',
+  '#!date=' + (function () {
     var d = new Date();
     var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
-    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
   })(),
-  '#!tag = 门禁,社区,工具',
-  '#!system = iOS,iPadOS,macOS',
-  '#!loon_version = 3.5.1(983)',
-  '#!type = normal',
   '',
   '[Argument]',
-  'enabled = switch,true,type=boolean,tag=启用插件',
-  'demo = switch,' + (aesKey && appSecret ? 'false' : 'true') + ',type=boolean,tag=演示模式,desc=只返回假门，不连接亲邻服务器',
+  'demo = switch,' + (aesKey && appSecret ? 'false' : 'true') + ',tag=演示模式,desc=只返回假门，不连接亲邻服务器',
   '',
-  '[General]',
-  'bypass-tun = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,*.local',
-  '',
-  '# 路由说明（踩过三个坑，别改回去）：',
-  '# 1) 不能用 DOMAIN,' + HOST + ',REJECT —— 直接掐连接，Safari 只会转圈，脚本没有机会跑；',
-  '# 2) 不要用 .local —— iOS 优先走 mDNS，Loon 可能拿不到这个域名（请求记录里看不到）；',
-  '# 3) 首页交给 [Rewrite] 直接吐 HTML，/api/* 交给 [Script]，两条路互不影响。',
   '[Host]',
   HOST + ' = 127.0.0.1',
   '',
-  '# Rewrite 在规则匹配之前执行，所以就算这个域名被分流到兜底策略，这里也能先截下来。',
-  '# 注意：response.body.mock 属于 response 阶段（Loon 在发上游请求之前就生成响应），因此这里必须是 "response if" 而不是 "request if"。',
+  '# 说明（踩过的坑，别改回去）：',
+  '# · 不能写 DOMAIN,' + HOST + ',REJECT：会在规则层掐断连接，Safari 只会转圈；',
+  '# · 不要用 .local：iOS 优先 mDNS，Loon 可能拿不到这个域名；',
+  '# · Rewrite 先于规则匹配执行，所以即使域名被分流到兜底策略，脚本也能在转发前把请求截下来。',
   '[Rewrite]',
-  'response if ${url} ~= /^https?:\\/\\/' + hostPattern + '\\/(\\?.*)?$/i then response.body.mock("html", `__HOME_HTML__`, 200, false) | response.header.set("Cache-Control", "no-store") | response.header.set("X-Content-Type-Options", "nosniff") | response.header.set("Referrer-Policy", "no-referrer")',
+  '^https?:\\/\\/' + hostPattern + '\\/.* ' + scriptUrl + ' requires-body=true, timeout=30, tag=' + title,
+  '',
+  '# 顺手截官方 App 登录/续期时的新 sessionId（只读响应体，不改任何内容）',
+  '^https?:\\/\\/mobileapi3\\.qinlinkeji\\.com\\/api\\/(app|open|user)\\/ ' + scriptUrl + ' requires-body=true, timeout=30, tag=' + title + ' · 抓会话',
   '',
   '[Script]',
-  '# API 与兜底：本地域名下的所有非首页请求（/api/*、/sw.js、/icon）都交给脚本',
-  'request if ${url} ~= /^https?:\\/\\/' + HOST.replace(/\./g, '\\.') + '\\//i then script("__QINLIN_PRIMITIVE__") with tag="亲邻开门 · 本地页面"',
-  'network-changed then script("__QINLIN_PRIMITIVE__") with tag="亲邻开门 · 保活"',
-  'cron "7 */6 * * *" then script("__QINLIN_PRIMITIVE__") with tag="亲邻开门 · 后台续期", timeout=60',
-  '# 上面一条是后台静默执行：每 6 小时第 7 分钟续一次会话（滑动过期，访问即延期），顺手刷新门列表',
-  'response if ${enabled} == true && ${url} ~= /mobileapi3\\.qinlinkeji\\.com\\/api\\/(app|open|user)\\//i then script("__QINLIN_PRIMITIVE__") with tag="亲邻开门 · 顺手截会话", requires_body=true',
+  '# 后台静默续期 + 换网补一次',
+  'cron "7 */6 * * *" script-path=' + scriptUrl + ', timeout=60, tag=' + title + ' · 后台续期',
+  'network-changed script-path=' + scriptUrl + ', timeout=30, tag=' + title + ' · 换网补一次',
   '',
-  '[Mitm]',
+  '[MITM]',
   'hostname = ' + HOST + ', mobileapi3.qinlinkeji.com',
   ''
 ].join('\n');
 
-var pluginDesc = plugin;
-var fixed = pluginDesc
-  .replace(/__QINLIN_PRIMITIVE__/g, 'qinlin-primitive.js')
-  .replace(/__HOME_HTML__/g, function () { return shell.replace(/`/g, '\u0060').replace(/\$\{/g, '\\${'); });
-
 var finalScript = script.replace(/亲邻开门/g, title);
 
-fs.writeFileSync(path.join(ROOT, ".qinlin-primitive.debug.js"), finalScript);
-fs.writeFileSync(path.join(ROOT, 'plugin/qinlin-door.lpx'), fixed.trim() + '\n\n[Script:qinlin-primitive.js]\n' + finalScript);
+fs.writeFileSync(path.join(ROOT, '.qinlin-primitive.debug.js'), finalScript);
+fs.writeFileSync(path.join(ROOT, 'plugin/qinlin-door.lpx'), plugin.trim() + '\n');
 var out = path.join(ROOT, 'plugin/qinlin-door.lpx');
 
 // 本地预览用：把壳单独落一份，方便在浏览器里看效果
 fs.writeFileSync(path.join(ROOT, 'preview/index.html'), shell);
 fs.writeFileSync(path.join(ROOT, 'preview/manifest.webmanifest'), JSON.stringify(manifest, null, 2));
 
+fs.writeFileSync(path.join(ROOT, 'scripts/qinlin-primitive.js'), finalScript);
 var size = fs.statSync(out).size;
-console.log('✔ plugin/qinlin-door.lpx   ' + (size / 1024).toFixed(1) + ' KB  （脚本内联，单文件，直接导入 Loon）');
-console.log('✔ .qinlin-primitive.debug.js        （调试用：单独看引擎源码，已 gitignore）');
+console.log('✔ plugin/qinlin-door.lpx   ' + (size / 1024).toFixed(1) + ' KB  （配置只有几十行，脚本外置）');
+console.log('✔ scripts/qinlin-primitive.js       （需要一起发布，插件按 URL 拉取）');
+console.log('  脚本地址：' + scriptUrl);
 console.log('  模式：' + (aesKey && appSecret ? 'live' : 'partial/demo') + '   域名：' + BASE + '   应用名：' + title);
 
 // 自检：在沙箱里把 bundle 跑一遍 /api/state，确保单文件引擎真的能工作

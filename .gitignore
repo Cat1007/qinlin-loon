@@ -2,3 +2,4 @@ config.local.json
 node_modules/
 *.log
 .qinlin-primitive.debug.js
+.qinlin-primitive.build.js

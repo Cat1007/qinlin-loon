@@ -13,13 +13,7 @@ var AES_KEY = '';
 function pageData() {
   var tpl = core.TEMPLATE;
   if (!tpl) return null;
-  return {
-    shell: tpl.shell,
-    icon: tpl.icon,
-    manifest: tpl.manifest,
-    manifestHref: '/manifest.webmanifest',
-    sw: tpl.sw
-  };
+  return { shell: tpl.shell, icon: tpl.icon, manifest: {}, sw: '' };
 }
 
 var K = {
@@ -93,10 +87,18 @@ function writeJSON(key, value) {
 function getSession() { return core.normalizeSession(read(K.session, '')); }
 
 /**
- * 是否演示模式：插件里「演示模式」开关打开，或者根本还没绑定会话（此时只有假门可点）
+ * 演示模式由插件参数 demo 决定（旧语法 argument=demo 传进来的是一个字符串 "true"/"false"）。
+ * 没传参时默认演示，避免误碰真实门锁。
  */
+var _demo = null;
 function isMock() {
-  return String(read(K.mock, 'true')) === 'true';
+  if (_demo === null) {
+    var v = null;
+    try { v = typeof $argument === 'undefined' ? null : $argument; } catch (e) { v = null; }
+    if (v === null || v === undefined) v = read(K.mock, 'true');
+    _demo = String(v).toLowerCase() === 'true';
+  }
+  return _demo;
 }
 
 /* 收藏的门：[{id, communityId}]，存在 Loon 持久存储，最多 12 个 */
@@ -373,7 +375,7 @@ function bodyJSON(text) {
 }
 
 function routeApi(req) {
-  var m = String(req.url || '').match(/^https?:\/\/[^/]+\/api\/([a-z]+)(?:\?.*)?$/i);
+  var m = String(req.url || '').match(/\/api\/([a-z]+)(?:\?.*)?$/i);
   if (!m) return reply(404, { ok: false, msg: 'unknown api' });
   var action = m[1].toLowerCase();
   var body = bodyJSON(req.body);

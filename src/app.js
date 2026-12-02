@@ -11,7 +11,8 @@
 (function () {
   'use strict';
 
-  var API = '/api/';
+  var API = 'api/';   // 相对路径：不依赖根目录，避免 Loon 侧任何重写差异
+
   var app = document.getElementById('app');
 
   var S = {
@@ -331,10 +332,6 @@
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && S.state && S.state.session) refresh();
   });
-
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
-  }
 
   refresh();
   paint();
