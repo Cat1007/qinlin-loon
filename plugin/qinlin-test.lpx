@@ -1,0 +1,35 @@
+#!sha256=52a1c83ffb011282f9d97a4a0ae4b35e631e3e73c284ef2c77591c73d67cf2c6
+#!name=亲邻开门
+#!desc=本地托管一个开门页面，添加到主屏幕当独立 App
+#!author=LO
+#!homepage=https://github.com/Cat1007/qinlin-loon
+#!icon=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/assets/icon-180.png
+#!raw-url=https://github.com/Cat1007/qinlin-loon/raw/main/plugin/qinlin-door.lpx
+#!tag=门禁, 社区, 工具
+#!system=iOS, iPadOS
+#!loon_version=3.5.1(983)
+#!date=2026-12-03 02:05:00
+
+[Argument]
+demo = switch,true,tag=演示模式,desc=只返回假门，不连接亲邻服务器
+
+[General]
+bypass-tun =
+skip-proxy =
+real-ip =
+dns-server =
+
+[rule]
+
+[rewrite]
+^https?:\/\/door\.test\/ https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js tag=亲邻开门, requires-body=true, timeout=30
+
+[host]
+door.test = 127.0.0.1
+
+[script]
+cron "7 */6 * * *" script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, tag=亲邻开门, timeout=60
+network-changed script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, tag=亲邻开门, timeout=30
+
+[mitm]
+hostname = door.test
