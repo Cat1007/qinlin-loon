@@ -116,4 +116,10 @@ assert.strictEqual(core.pagePath('http://door.local/api/state?x=1'), '/api/state
 assert.strictEqual(core.pagePath('http://door.local'), '/');
 assert.strictEqual(core.page('/nope', { shell: '', icon: '', manifest: {}, sw: '' }), null);
 
+/* 10. 内置 MD5：与 Node crypto 逐字节一致（Loon 没有 $utils.md5） */
+['', 'abc', 'qiAnlPinP', 'appChannel=1&mobile=13800000000', '中文', 'x'.repeat(777)].forEach(function (t) {
+  assert.strictEqual(core.md5hex(t), md5(t), '内置 MD5 与 crypto 不一致：' + t.slice(0, 20));
+});
+
 console.log('✔ 边界用例通过（门列表变体 / 路由）');
+console.log('✔ 内置 MD5 与 crypto 一致（含空串 / 中文 / 长文本）');

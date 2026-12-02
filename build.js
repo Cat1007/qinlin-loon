@@ -220,7 +220,6 @@ console.log('  模式：' + (aesKey && appSecret ? 'live' : 'partial/demo') + ' 
   var cache = {};
   var ctx = {
     $persistentStore: { read: function (k) { return cache[k]; }, write: function (v, k) { cache[k] = v; return true; } },
-    $utils: { md5: function (s) { return crypto.createHash('md5').update(String(s), 'utf8').digest('hex'); } },
     console: { log: function () {} },
     setTimeout: setTimeout,
     clearTimeout: clearTimeout,
@@ -247,8 +246,7 @@ console.log('  模式：' + (aesKey && appSecret ? 'live' : 'partial/demo') + ' 
   function run(url, method, body) {
     var ctx = {
       $persistentStore: { read: function (k) { return cache[k]; }, write: function (v, k) { cache[k] = v; return true; } },
-      $utils: { md5: function (s) { return crypto.createHash('md5').update(String(s), 'utf8').digest('hex'); } },
-      console: { log: function () {} },
+        console: { log: function () {} },
       setTimeout: setTimeout,
       clearTimeout: clearTimeout,
       $loon: 'selfcheck',

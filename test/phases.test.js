@@ -16,7 +16,6 @@ function run(extra) {
   var cache = {};
   var ctx = {
     $persistentStore: { read: function (k) { return cache[k]; }, write: function (v, k) { cache[k] = v; return true; } },
-    $utils: { md5: function (s) { return crypto.createHash('md5').update(String(s), 'utf8').digest('hex'); } },
     console: { log: function () {} },
     setTimeout: setTimeout,
     clearTimeout: clearTimeout,
@@ -111,7 +110,6 @@ function runExt(url) {
   var cache = {};
   var ctx = {
     $persistentStore: { read: function (k) { return cache[k]; }, write: function (v, k) { cache[k] = v; return true; } },
-    $utils: { md5: function (s) { return crypto.createHash('md5').update(String(s), 'utf8').digest('hex'); } },
     console: { log: function () {} },
     setTimeout: setTimeout, clearTimeout: clearTimeout, $loon: 'iPhone15,2 18.0 3.5.1(1010)',
     $argument: 'demo=true',
@@ -132,4 +130,7 @@ assert.strictEqual(JSON.parse(extApi.__done.response.body).doors.length > 0, tru
 console.log('✔ 三时机分派全部正确（首页 / 接口 / 放行 / 嗅探 / 定时）');
 console.log('✔ 演示开关生效（demo=false → live 且无假门）');
 console.log('✔ 插件结构正确（http-request 返回页面，rewrite 段不放脚本）');
+assert.ok(ext.indexOf('$utils.md5') < 0, 'Loon 没有 $utils.md5，签名必须用内置实现');
+
 console.log('✔ 外置脚本可独立运行（首页 / 接口）');
+console.log('✔ 不依赖 $utils.md5（内置纯 JS MD5）');

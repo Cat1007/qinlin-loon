@@ -39,13 +39,9 @@ var KEEP_GAP = 1000 * 60 * 60 * 6;
 
 /* ---------------- 底层 ---------------- */
 
+/* Loon 的 Script API 没有 MD5（只有 $crypto.aes / $utils.gzip），所以用内置实现 */
 function md5hex(text) {
-  var H = null;
-  try { H = typeof $utils !== 'undefined' && $utils && $utils.md5 ? $utils.md5 : null; } catch (e) {}
-  if (!H) throw new Error('当前 Loon 不支持 $utils.md5');
-  var out = H(text);
-  if (out && typeof out === 'object' && out.toHexString) return out.toHexString();
-  return String(out);
+  return core.md5hex(String(text));
 }
 
 function clip(v) {

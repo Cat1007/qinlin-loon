@@ -1,6 +1,6 @@
 /*
  * 亲邻开门 · 单文件引擎（build.js 生成，勿手改）
- * 生成时间：2026-12-02T18:14:36.336Z
+ * 生成时间：2026-12-02T18:17:24.714Z
  * 模式：live（已注入协议常量）
  */
 var module = { exports: {} };
@@ -140,6 +140,73 @@ function loginRequest(mobile, smsCode, md5, nowMs, keyHex) {
   var q = { sessionId: '' };
   for (var k in signed) q[k] = signed[k];
   return { query: q, body: body };
+}
+
+/* ---------------- MD5（纯 JS，Loon 没有内置哈希） ---------------- */
+var MD5_K = null, MD5_S = null;
+function initMd5() {
+  if (MD5_K) return;
+  MD5_K = [
+    0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+    0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+    0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+    0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+    0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+    0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+    0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391
+  ];
+  MD5_S = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
+  ];
+}
+
+function hexLE(x) {
+  var s = '';
+  for (var i = 0; i < 4; i++) {
+    var b = (x >>> (i * 8)) & 0xff;
+    s += (b < 16 ? '0' : '') + b.toString(16);
+  }
+  return s;
+}
+
+function md5hex(input) {
+  initMd5();
+  var bytes = stringToUtf8Bytes(String(input));
+  var bitLen = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  var lo = bitLen >>> 0;
+  var hi = Math.floor(bitLen / 4294967296) >>> 0;
+  bytes.push(lo & 0xff, (lo >>> 8) & 0xff, (lo >>> 16) & 0xff, (lo >>> 24) & 0xff);
+  bytes.push(hi & 0xff, (hi >>> 8) & 0xff, (hi >>> 16) & 0xff, (hi >>> 24) & 0xff);
+
+  var a0 = 0x67452301, b0 = 0xefcdab89 | 0, c0 = 0x98badcfe | 0, d0 = 0x10325476;
+  var rotl = function (x, n) { return ((x << n) | (x >>> (32 - n))) | 0; };
+
+  for (var off = 0; off < bytes.length; off += 64) {
+    var M = [];
+    for (var j = 0; j < 16; j++) {
+      M[j] = bytes[off + j * 4] | (bytes[off + j * 4 + 1] << 8) |
+        (bytes[off + j * 4 + 2] << 16) | (bytes[off + j * 4 + 3] << 24);
+    }
+    var A = a0, B = b0, C = c0, D = d0;
+    for (var i = 0; i < 64; i++) {
+      var F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; }
+      else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      F = (F + A + MD5_K[i] + M[g]) | 0;
+      A = D; D = C; C = B;
+      B = (B + rotl(F, MD5_S[i])) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+  return hexLE(a0) + hexLE(b0) + hexLE(c0) + hexLE(d0);
 }
 
 /* ---------------- AES-128-ECB / PKCS5（纯 JS，无依赖） ---------------- */
@@ -463,6 +530,7 @@ module.exports = {
   hexToBytes: hexToBytes,
   bytesToHex: bytesToHex,
   toUpperHex: toUpperHex,
+  md5hex: md5hex,
   pagePath: pagePath,
   page: page,
   TEMPLATE: TEMPLATE
@@ -510,13 +578,9 @@ var KEEP_GAP = 1000 * 60 * 60 * 6;
 
 /* ---------------- 底层 ---------------- */
 
+/* Loon 的 Script API 没有 MD5（只有 $crypto.aes / $utils.gzip），所以用内置实现 */
 function md5hex(text) {
-  var H = null;
-  try { H = typeof $utils !== 'undefined' && $utils && $utils.md5 ? $utils.md5 : null; } catch (e) {}
-  if (!H) throw new Error('当前 Loon 不支持 $utils.md5');
-  var out = H(text);
-  if (out && typeof out === 'object' && out.toHexString) return out.toHexString();
-  return String(out);
+  return core.md5hex(String(text));
 }
 
 function clip(v) {
