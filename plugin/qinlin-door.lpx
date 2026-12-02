@@ -7,7 +7,7 @@
 #!tag=门禁, 社区, 工具
 #!system=iOS, iPadOS
 #!loon_version=3.5.1(983)
-#!date=2026-12-03 02:17:24
+#!date=2026-12-03 02:17:58
 
 [Argument]
 demo = switch,false,tag=演示模式,desc=只返回假门，不连接亲邻服务器
@@ -28,16 +28,16 @@ door.test = 127.0.0.1
 # 静态与接口拆成三条互斥规则：任一失效不影响另一条，也方便在请求记录里看清命中哪一条。
 # 接口是 POST + JSON，只有它需要 requires-body；页面与静态是 GET，不带 body。
 [script]
-http-request ^https?:\/\/door\.test\/api\/ script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js?v=20261202181724, requires-body=true, timeout=30, tag=亲邻开门 接口
-http-request ^https?:\/\/door\.test\/(\?.*)?$ script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js?v=20261202181724, timeout=30, tag=亲邻开门 页面
-http-request ^https?:\/\/door\.test\/(index\.html|manifest\.webmanifest|apple-touch-icon\.png|icon-180\.png|favicon\.ico)(\?.*)?$ script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js?v=20261202181724, timeout=30, tag=亲邻开门 静态
+http-request ^https?:\/\/door\.test\/api\/ script-path=https://cdn.jsdelivr.net/gh/Cat1007/qinlin-loon@eaf5251e36d96733078d707461d3b08cf15e853a/scripts/qinlin-primitive.js, requires-body=true, timeout=30, tag=亲邻开门 接口
+http-request ^https?:\/\/door\.test\/(\?.*)?$ script-path=https://cdn.jsdelivr.net/gh/Cat1007/qinlin-loon@eaf5251e36d96733078d707461d3b08cf15e853a/scripts/qinlin-primitive.js, timeout=30, tag=亲邻开门 页面
+http-request ^https?:\/\/door\.test\/(index\.html|manifest\.webmanifest|apple-touch-icon\.png|icon-180\.png|favicon\.ico)(\?.*)?$ script-path=https://cdn.jsdelivr.net/gh/Cat1007/qinlin-loon@eaf5251e36d96733078d707461d3b08cf15e853a/scripts/qinlin-primitive.js, timeout=30, tag=亲邻开门 静态
 
 # 顺手截官方 App 登录/续期时的新 sessionId（只读响应体，不改任何内容）
-http-response ^https?:\/\/mobileapi3\.qinlinkeji\.com\/api\/(app|open|user)\/ script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js?v=20261202181724, requires-body=true, timeout=30, tag=亲邻开门 抓会话
+http-response ^https?:\/\/mobileapi3\.qinlinkeji\.com\/api\/(app|open|user)\/ script-path=https://cdn.jsdelivr.net/gh/Cat1007/qinlin-loon@eaf5251e36d96733078d707461d3b08cf15e853a/scripts/qinlin-primitive.js, requires-body=true, timeout=30, tag=亲邻开门 抓会话
 
 # 后台静默续期 + 换网补一次
-cron "7 */6 * * *" script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js?v=20261202181724, timeout=60, tag=亲邻开门 后台续期
-network-changed script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js?v=20261202181724, timeout=30, tag=亲邻开门 换网补一次
+cron "7 */6 * * *" script-path=https://cdn.jsdelivr.net/gh/Cat1007/qinlin-loon@eaf5251e36d96733078d707461d3b08cf15e853a/scripts/qinlin-primitive.js, timeout=60, tag=亲邻开门 后台续期
+network-changed script-path=https://cdn.jsdelivr.net/gh/Cat1007/qinlin-loon@eaf5251e36d96733078d707461d3b08cf15e853a/scripts/qinlin-primitive.js, timeout=30, tag=亲邻开门 换网补一次
 
 [mitm]
 hostname = mobileapi3.qinlinkeji.com
