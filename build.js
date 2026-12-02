@@ -140,7 +140,9 @@ var publicPath = '/generate_204';
 var scriptUrl = (process.env.QINLIN_SCRIPT_URL || '').trim();
 if (!scriptUrl) {
   var repo = (cfg.scriptRepo || 'https://raw.githubusercontent.com/Cat1007/qinlin-loon/main').replace(/\/+$/, '');
-  scriptUrl = repo + '/scripts/qinlin-primitive.js';
+  /* 关键：加版本串，否则 Loon 会一直用本地缓存的旧脚本（改多少次都没用） */
+  var stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  scriptUrl = repo + '/scripts/qinlin-primitive.js?v=' + (cfg.scriptVersion || stamp);
 }
 
 var plugin = [
@@ -175,10 +177,10 @@ var plugin = [
   '[host]',
   HOST + ' = 127.0.0.1',
   '',
-  '# 静态与接口拆成两条互斥规则：任一失效不影响另一条，也方便在请求记录里看清命中哪一条。',
-  '# 全部是 GET，不需要 requires-body。',
+  '# 静态与接口拆成三条互斥规则：任一失效不影响另一条，也方便在请求记录里看清命中哪一条。',
+  '# 接口是 POST + JSON，只有它需要 requires-body；页面与静态是 GET，不带 body。',
   '[script]',
-  'http-request ^https?:\\/\\/' + hostPattern + '\\/api\\/ script-path=' + scriptUrl + ', timeout=30, tag=' + title + ' 接口',
+  'http-request ^https?:\\/\\/' + hostPattern + '\\/api\\/ script-path=' + scriptUrl + ', requires-body=true, timeout=30, tag=' + title + ' 接口',
   'http-request ^https?:\\/\\/' + hostPattern + '\\/(\\?.*)?$ script-path=' + scriptUrl + ', timeout=30, tag=' + title + ' 页面',
   'http-request ^https?:\\/\\/' + hostPattern + '\\/(index\\.html|manifest\\.webmanifest|apple-touch-icon\\.png|icon-180\\.png|favicon\\.ico)(\\?.*)?$ script-path=' + scriptUrl + ', timeout=30, tag=' + title + ' 静态',
   '',

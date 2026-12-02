@@ -82,7 +82,10 @@ var reqRules = scriptSec.split('\n').filter(function (l) { return l.trim().index
 assert.ok(reqRules.length >= 2, '静态与接口必须拆成多条 http-request 规则');
 assert.ok(reqRules.some(function (l) { return /api\\\//.test(l); }), '必须有一条专门匹配 /api/ 的规则');
 assert.ok(reqRules.some(function (l) { return l.indexOf('(\\?.*)?$') >= 0; }), '必须有一条专门匹配页面根路径的规则');
-assert.ok(reqRules.every(function (l) { return l.indexOf('requires-body') < 0; }), 'http-request 全是 GET，不该带 requires-body');
+var apiRule = reqRules.filter(function (l) { return /api\\\//.test(l); })[0] || '';
+assert.ok(apiRule.indexOf('requires-body=true') > 0, '接口是 POST，必须带 requires-body=true');
+var pageRules = reqRules.filter(function (l) { return !/api\\\//.test(l); });
+assert.ok(pageRules.every(function (l) { return l.indexOf('requires-body') < 0; }), '页面与静态是 GET，不该带 requires-body');
 assert.ok(reqRules.every(function (l) { return l.indexOf('script-path=') > 0; }), '每条规则都要指向外置脚本');
 assert.ok(/http-response .*mobileapi3/.test(scriptSec), '抓会话必须是 http-response 脚本');
 assert.ok(/cron "/.test(scriptSec), '必须有 cron 后台任务');

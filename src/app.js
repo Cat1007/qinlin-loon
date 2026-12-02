@@ -59,25 +59,28 @@
   }
 
   /* ---------- 网络 ----------
-   * 一律 GET + query：http-request 阶段读 body 有不确定性，
-   * GET 没有 body，Loon 侧解析最稳。 */
-  function api(path, params) {
-    var qs = '';
-    if (params && typeof params === 'object') {
-      qs = '?' + Object.keys(params).map(function (k) {
-        return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
-      }).join('&');
+   * 接口走 POST + JSON：手机号不进 URL，也不落进访问记录。
+   * 插件里接口规则单独一条并带 requires-body=true，与页面规则互不影响。 */
+  function api(path, payload) {
+    var opt = {
+      method: payload ? 'POST' : 'GET',
+      cache: 'no-store',
+      credentials: 'omit',
+      headers: { 'Accept': 'application/json' }
+    };
+    if (payload) {
+      opt.headers['Content-Type'] = 'application/json';
+      opt.body = JSON.stringify(payload);
     }
-    var opt = { method: 'GET', cache: 'no-store', credentials: 'omit' };
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = null;
-    if (ctrl) { opt.signal = ctrl.signal; timer = setTimeout(function () { ctrl.abort(); }, 14000); }
-    return fetch(API + path + qs, opt)
+    if (ctrl) { opt.signal = ctrl.signal; timer = setTimeout(function () { ctrl.abort(); }, 16000); }
+    return fetch(API + path, opt)
       .then(function (r) { return r.text(); })
       .then(function (t) {
         if (timer) clearTimeout(timer);
         try { return JSON.parse(t); }
-        catch (e) { return { ok: false, msg: '返回不是 JSON：' + String(t).slice(0, 80) }; }
+        catch (e) { return { ok: false, msg: '返回不是 JSON（' + String(t).slice(0, 60) + '）' }; }
       })
       .catch(function (e) {
         if (timer) clearTimeout(timer);
@@ -283,7 +286,7 @@
       if (r.ok) {
         S.sheet = false;
         toast('登录成功', 'ok');
-        refresh(true).then(function () { if (!(S.doors || []).length) api('sync').then(function () { refresh(true); }); });
+        refresh(true).then(function () { if (!(S.doors || []).length) api('sync', {}).then(function () { refresh(true); }); });
       } else {
         S.err = r.msg || '登录失败';
         paint();
@@ -321,7 +324,7 @@
       case 'btn-bind': case 'btn-account': showLogin(); break;
       case 'btn-cancel': closeLogin(); break;
       case 'btn-submit': submit(); break;
-      case 'btn-sync': toast('同步中…'); api('sync').then(function () { refresh(true); }); break;
+      case 'btn-sync': toast('同步中…'); api('sync', {}).then(function () { refresh(true); }); break;
     }
   });
 
