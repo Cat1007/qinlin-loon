@@ -1,0 +1,14 @@
+{
+  "_note": "结构化的真实抓包样本（脱敏）。sign 是对应明文参数的 MD5 结果，离线校验用，不涉及网络。",
+  "sessionId": "app:8a81f3c2d4b7e6a1c9f0d2b3e4a5c6d7",
+  "biz": {
+    "appChannel": "1",
+    "communityId": "1234",
+    "doorControlId": "56789"
+  },
+  "nonce": "48371",
+  "timestamp": "1762950000000",
+  "version": "5.2.6",
+  "sign": "5C9F2F5156199AB3456154EA165E4285",
+  "raw": "appChannel=1&communityId=1234&doorControlId=56789&nonce=48371&timestamp=1762950000000&token=app:8a81f3c2d4b7e6a1c9f0d2b3e4a5c6d7&version=5.2.6&key=qiAnlPinP"
+}
