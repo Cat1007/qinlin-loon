@@ -99,25 +99,48 @@
     );
   }
 
-  function doorCard(d, state) {
+  /* 列表行：整行都是开门热区，星标浮在右上角（不占独立列） */
+  function doorRow(d, state) {
     var on = S.busy === d.id;
     var fav = !!favSet(state.favorites)[keyOf(d)];
     var meta = [TYPE[d.type] || '', d.sub || ''].filter(Boolean).join(' · ') || '点按开门';
     return (
-      '<div class="row">' +
-        '<button class="door' + (on ? ' busy' : '') + (fav ? ' fav' : '') + '" data-open="' + esc(d.id) + '" data-comm="' + esc(d.communityId) + '"' +
-          ' aria-disabled="' + (on || !!S.busy ? 'true' : 'false') + '">' +
-          '<span class="ico" aria-hidden="true">' + (ICO[d.type] || ICO.common) + '</span>' +
-          '<span class="txt">' +
-            '<span class="n">' + esc(d.name) + '</span>' +
-            '<span class="m">' + esc(meta) + '</span>' +
-          '</span>' +
-          '<span class="go" aria-hidden="true">' + (on ? '<span class="spin"></span>' : ICO.power) + '</span>' +
-        '</button>' +
-        '<button class="fav' + (fav ? ' on' : '') + '" data-fav="' + esc(d.id) + '" data-comm="' + esc(d.communityId) + '"' +
-          ' aria-pressed="' + (fav ? 'true' : 'false') + '" aria-label="' + (fav ? '取消收藏' : '收藏') + '">' + ICO.star + '</button>' +
-      '</div>'
+      '<button class="door' + (on ? ' busy' : '') + '" data-open="' + esc(d.id) + '" data-comm="' + esc(d.communityId) + '"' +
+        ' aria-disabled="' + (on || !!S.busy ? 'true' : 'false') + '">' +
+        '<span class="ico" aria-hidden="true">' + (ICO[d.type] || ICO.common) + '</span>' +
+        '<span class="txt">' +
+          '<span class="n">' + esc(d.name) + '</span>' +
+          '<span class="m">' + esc(meta) + '</span>' +
+        '</span>' +
+        '<span class="go" aria-hidden="true">' + (on ? '<span class="spin"></span>' : ICO.power) + '</span>' +
+        starBtn(d, fav, 'corner') +
+      '</button>'
     );
+  }
+
+  /* 宫格瓦片：大图标 + 名称，整块都是热区 */
+  function doorTile(d, state) {
+    var on = S.busy === d.id;
+    var fav = !!favSet(state.favorites)[keyOf(d)];
+    return (
+      '<button class="tilehit' + (on ? ' busy' : '') + '" data-open="' + esc(d.id) + '" data-comm="' + esc(d.communityId) + '"' +
+        ' aria-disabled="' + (on || !!S.busy ? 'true' : 'false') + '">' +
+        '<span class="tileico" aria-hidden="true">' + (on ? '<span class="spin lg"></span>' : (ICO[d.type] || ICO.common)) + '</span>' +
+        '<span class="tilename">' + esc(d.name) + '</span>' +
+        '<span class="tilesub">' + esc(TYPE[d.type] || '') + '</span>' +
+        starBtn(d, fav, 'corner') +
+      '</button>'
+    );
+  }
+
+  /* 星标：叠在卡片右上角，44×44 的隐形热区；未收藏=空心灰，已收藏=实心金 */
+  function starBtn(d, fav, where) {
+    return '<span class="star' + (fav ? ' on' : '') + ' ' + (where === 'corner' ? 'corner' : '') + '"' +
+      ' data-fav="' + esc(d.id) + '" data-comm="' + esc(d.communityId) + '"' +
+      ' role="button" tabindex="0"' +
+      ' aria-pressed="' + (fav ? 'true' : 'false') + '"' +
+      ' aria-label="' + (fav ? '取消常用' : '设为常用') + '">' +
+      '<span class="starbg" aria-hidden="true">' + ICO.star + '</span></span>';
   }
 
   function body(state) {
@@ -132,7 +155,7 @@
       );
     }
     if (S.loading) {
-      return '<div class="list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>';
+      return '<div class="grid"><div class="sk tile"></div><div class="sk tile"></div><div class="sk tile"></div><div class="sk tile"></div></div>';
     }
     var list = state.doors || [];
     if (!list.length) {
@@ -142,14 +165,20 @@
     var mine = list.filter(function (d) { return favs[keyOf(d)]; });
     var rest = list.filter(function (d) { return !favs[keyOf(d)]; });
     var html = '';
+
     if (mine.length) {
-      html += '<div class="list">' + mine.map(function (d) { return doorCard(d, state); }).join('') + '</div>';
+      html += '<div class="split"><span>常用</span><span>' + mine.length + (rest.length ? '' : ' · 全部门') + '</span></div>';
+      html += '<div class="grid">' + mine.map(function (d) { return doorTile(d, state); }).join('') + '</div>';
+    } else if (rest.length) {
+      html += '<div class="split"><span>全部门</span><span>' + rest.length + '</span></div>';
     }
+
     if (rest.length) {
-      html += '<div class="split"><span>' + (mine.length ? '其他门' : '全部门') + '</span><span>' + rest.length + '</span></div>';
-      html += '<div class="list">' + rest.map(function (d) { return doorCard(d, state); }).join('') + '</div>';
+      if (mine.length) html += '<div class="split"><span>其他门</span><span>' + rest.length + '</span></div>';
+      html += '<div class="list">' + rest.map(function (d) { return doorRow(d, state); }).join('') + '</div>';
     }
-    return html + '<p class="foot"><span class="led on"></span>点星标收藏常用门 · 每 6 小时后台续期</p>';
+
+    return html + '<p class="foot"><span class="led on"></span>点星星设为常用 · 每 6 小时后台续期</p>';
   }
 
   function loginSheet() {
@@ -268,7 +297,10 @@
     var t = ev.target.closest ? ev.target.closest('[data-fav], [data-open], [id]') : null;
     if (!t) return;
     if (longPressed) { longPressed = false; ev.preventDefault(); ev.stopPropagation(); return; }
-    if (t.dataset && t.dataset.fav) { ev.preventDefault(); return toggleFav(t.dataset.fav, t.dataset.comm); }
+    if (t.dataset && t.dataset.fav) {
+      ev.preventDefault(); ev.stopPropagation();
+      return toggleFav(t.dataset.fav, t.dataset.comm);
+    }
     if (t.dataset && t.dataset.open) { ev.preventDefault(); return open(t.dataset.open, t.dataset.comm); }
     switch (t.id) {
       case 'btn-bind': case 'btn-account': showLogin(); break;
@@ -290,6 +322,10 @@
 
   app.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && (ev.target.id === 'f-mobile' || ev.target.id === 'f-code')) { ev.preventDefault(); submit(); }
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.fav) {
+      ev.preventDefault();
+      toggleFav(ev.target.dataset.fav, ev.target.dataset.comm);
+    }
   });
 
   document.addEventListener('visibilitychange', function () {

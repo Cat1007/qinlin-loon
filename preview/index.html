@@ -84,52 +84,88 @@ h1 { margin: .3rem 0 0; font-size: 2.3rem; line-height: 1; letter-spacing: -.04e
 .mask { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 门列表 */
-.list { display: flex; flex-direction: column; gap: .6rem; margin-top: .75rem; }
-.list:first-of-type { margin-top: 1.5rem; }
-
-/* 一行 = 门卡片 + 星标 */
-.row { display: flex; align-items: stretch; gap: .5rem; }
-.row .door { flex: 1; min-width: 0; }
-.fav {
-  flex: none; width: 3.1rem; border-radius: 22px; border: 1px solid var(--line);
-  background: var(--card); color: var(--t3); cursor: pointer;
-  display: grid; place-items: center; box-shadow: var(--shadow);
-  transition: transform .12s ease, color .18s ease, background .18s ease;
+/* 常用：宫格（2 列，1 个收藏时保持半宽，旁边留白，避免单块拉满） */
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin-top: .8rem; }
+.tilehit { position: relative;
+  width: 100%; height: 100%; min-height: 7.4rem;
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: .05rem;
+  padding: 1rem .95rem calc(.9rem + env(safe-area-inset-bottom, 0px) * 0); border-radius: 24px; border: 1px solid var(--line);
+  background:
+    radial-gradient(90% 80% at 0% 0%, color-mix(in srgb, var(--accent) 14%, transparent) 0%, transparent 58%),
+    linear-gradient(160deg, color-mix(in srgb, var(--card) 92%, var(--accent)) 0%, var(--card) 70%);
+  color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+  box-shadow: var(--shadow); transition: transform .12s ease, border-color .2s ease;
 }
-.fav:active { transform: scale(.93); }
-.fav svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
-.fav.on { color: #f5a800; }
-.fav.on svg { fill: currentColor; }
-@media (prefers-color-scheme: dark) { .fav.on { color: #ffc94d; } }
+.tilehit:active:not([aria-disabled=true]) { transform: scale(.955); }
+.tilehit[aria-disabled=true] { opacity: .6; }
+.tilehit.busy { border-color: var(--accent); }
+.tileico {
+  position: absolute; top: .85rem; left: .85rem;
+  width: 2.95rem; height: 2.95rem; border-radius: 17px;
+  display: grid; place-items: center;
+  color: var(--accent);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--accent) 26%, transparent), color-mix(in srgb, var(--accent) 10%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 16%, transparent), 0 6px 14px -8px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.tileico svg { width: 1.55rem; height: 1.55rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.tilename { display: block; width: 100%; margin-top: .1rem; font-size: 1.12rem; font-weight: 750; letter-spacing: -.02em; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tilehit .tilesub { margin-top: .15rem; letter-spacing: .02em; color: var(--t2); }
+.tilesub { display: block; font-size: .74rem; color: var(--t2); }
+.spin.lg { width: 1.3rem; height: 1.3rem; border-width: 2.5px; }
 
-.split { display: flex; align-items: baseline; justify-content: space-between; margin: 1.5rem .25rem .35rem; font-size: .76rem; font-weight: 700; letter-spacing: .1em; color: var(--t3); }
-.split span:last-child { letter-spacing: 0; }
+/* 收藏星：叠在卡片右上角，热区 44×44，视觉本体 1.15rem */
+.star {
+  position: absolute; top: 0; right: 0;
+  width: 3rem; height: 3rem; display: grid; place-items: center;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: transform .14s cubic-bezier(.2, .9, .3, 1.4);
+}
+.star:active { transform: scale(.84); }
+.star .starbg {
+  width: 1.9rem; height: 1.9rem; border-radius: 50%; display: grid; place-items: center;
+  color: var(--t3); background: color-mix(in srgb, var(--card) 70%, transparent);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  transition: color .18s ease, background .18s ease, box-shadow .18s ease;
+}
+.star svg { width: 1.12rem; height: 1.12rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; display: block; }
+.star.on .starbg { color: #f3a400; background: color-mix(in srgb, #f3a400 20%, var(--card)); box-shadow: 0 0 0 1px color-mix(in srgb, #f3a400 35%, transparent); }
+.star.on svg { fill: currentColor; }
+@media (prefers-color-scheme: dark) { .star.on .starbg { color: #ffc94d; background: color-mix(in srgb, #ffc94d 18%, var(--card)); } }
+
+/* 其他门：列表行 */
+.list { display: flex; flex-direction: column; gap: .55rem; margin-top: .75rem; }
+.door { position: relative; }
 .door {
-  display: flex; align-items: center; gap: .9rem; width: 100%;
-  padding: 1.05rem 1rem; border-radius: 22px; border: 1px solid var(--line);
+  display: flex; align-items: center; gap: .85rem; width: 100%;
+  padding: .95rem 3.4rem .95rem 1rem; border-radius: 20px; border: 1px solid var(--line);
   background: var(--card); color: var(--ink); text-align: left; font: inherit; cursor: pointer;
-  box-shadow: var(--shadow); transition: transform .12s ease, box-shadow .2s ease;
-  min-height: 5.2rem;
+  box-shadow: var(--shadow); transition: transform .12s ease, border-color .2s ease;
+  min-height: 4.9rem; position: relative;
 }
-.door:active:not([aria-disabled=true]) { transform: scale(.972); }
+.door:active:not([aria-disabled=true]) { transform: scale(.975); }
 .door[aria-disabled=true] { opacity: .62; }
-.door.fav { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .door .ico {
-  flex: none; width: 3rem; height: 3rem; border-radius: 16px; display: grid; place-items: center;
-  background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent);
+  flex: none; width: 2.6rem; height: 2.6rem; border-radius: 14px; display: grid; place-items: center;
+  color: var(--accent);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--accent) 22%, transparent), color-mix(in srgb, var(--accent) 8%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 14%, transparent);
 }
-.door .ico svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.door .ico svg { width: 1.35rem; height: 1.35rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .door .txt { flex: 1; min-width: 0; }
-.door .n { display: block; font-size: 1.13rem; font-weight: 720; letter-spacing: -.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.door .m { display: block; margin-top: .12rem; font-size: .8rem; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.door .go { flex: none; width: 2.6rem; height: 2.6rem; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); transition: transform .12s; }
-.door:active .go { transform: scale(.9); }
-.door .go svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.door .n { display: block; font-size: .98rem; font-weight: 690; letter-spacing: -.012em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.door .m { display: block; margin-top: .08rem; font-size: .76rem; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.door .go { flex: none; width: 1.75rem; height: 1.75rem; margin-left: auto; display: grid; place-items: center; color: color-mix(in srgb, var(--accent) 70%, var(--t3)); background: transparent; opacity: .85; }
+.door .go svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .spin { width: 1.05rem; height: 1.05rem; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.sk { height: 5.2rem; border-radius: 22px; border: 1px solid var(--line); background: linear-gradient(100deg, var(--card) 30%, color-mix(in srgb, var(--card) 70%, var(--bg)) 50%, var(--card) 70%); background-size: 220% 100%; animation: sh 1.2s linear infinite; }
+.split { display: flex; align-items: baseline; justify-content: space-between; margin: 1.55rem .25rem 0; font-size: .76rem; font-weight: 700; letter-spacing: .1em; color: var(--t3); }
+.split:first-of-type { margin-top: 1.5rem; }
+.split span:last-child { letter-spacing: 0; }
+
+.sk { height: 4.4rem; border-radius: 20px; border: 1px solid var(--line); background: linear-gradient(100deg, var(--card) 30%, color-mix(in srgb, var(--card) 70%, var(--bg)) 50%, var(--card) 70%); background-size: 220% 100%; animation: sh 1.2s linear infinite; }
 @keyframes sh { to { background-position: -120% 0; } }
+.sk.tile { height: 8.6rem; border-radius: 24px; }
 
 .foot { margin: 1.4rem 0 0; display: flex; align-items: center; gap: .45rem; font-size: .76rem; color: var(--t3); }
 
@@ -289,25 +325,48 @@ h1 { margin: .3rem 0 0; font-size: 2.3rem; line-height: 1; letter-spacing: -.04e
     );
   }
 
-  function doorCard(d, state) {
+  /* 列表行：整行都是开门热区，星标浮在右上角（不占独立列） */
+  function doorRow(d, state) {
     var on = S.busy === d.id;
     var fav = !!favSet(state.favorites)[keyOf(d)];
     var meta = [TYPE[d.type] || '', d.sub || ''].filter(Boolean).join(' · ') || '点按开门';
     return (
-      '<div class="row">' +
-        '<button class="door' + (on ? ' busy' : '') + (fav ? ' fav' : '') + '" data-open="' + esc(d.id) + '" data-comm="' + esc(d.communityId) + '"' +
-          ' aria-disabled="' + (on || !!S.busy ? 'true' : 'false') + '">' +
-          '<span class="ico" aria-hidden="true">' + (ICO[d.type] || ICO.common) + '</span>' +
-          '<span class="txt">' +
-            '<span class="n">' + esc(d.name) + '</span>' +
-            '<span class="m">' + esc(meta) + '</span>' +
-          '</span>' +
-          '<span class="go" aria-hidden="true">' + (on ? '<span class="spin"></span>' : ICO.power) + '</span>' +
-        '</button>' +
-        '<button class="fav' + (fav ? ' on' : '') + '" data-fav="' + esc(d.id) + '" data-comm="' + esc(d.communityId) + '"' +
-          ' aria-pressed="' + (fav ? 'true' : 'false') + '" aria-label="' + (fav ? '取消收藏' : '收藏') + '">' + ICO.star + '</button>' +
-      '</div>'
+      '<button class="door' + (on ? ' busy' : '') + '" data-open="' + esc(d.id) + '" data-comm="' + esc(d.communityId) + '"' +
+        ' aria-disabled="' + (on || !!S.busy ? 'true' : 'false') + '">' +
+        '<span class="ico" aria-hidden="true">' + (ICO[d.type] || ICO.common) + '</span>' +
+        '<span class="txt">' +
+          '<span class="n">' + esc(d.name) + '</span>' +
+          '<span class="m">' + esc(meta) + '</span>' +
+        '</span>' +
+        '<span class="go" aria-hidden="true">' + (on ? '<span class="spin"></span>' : ICO.power) + '</span>' +
+        starBtn(d, fav, 'corner') +
+      '</button>'
     );
+  }
+
+  /* 宫格瓦片：大图标 + 名称，整块都是热区 */
+  function doorTile(d, state) {
+    var on = S.busy === d.id;
+    var fav = !!favSet(state.favorites)[keyOf(d)];
+    return (
+      '<button class="tilehit' + (on ? ' busy' : '') + '" data-open="' + esc(d.id) + '" data-comm="' + esc(d.communityId) + '"' +
+        ' aria-disabled="' + (on || !!S.busy ? 'true' : 'false') + '">' +
+        '<span class="tileico" aria-hidden="true">' + (on ? '<span class="spin lg"></span>' : (ICO[d.type] || ICO.common)) + '</span>' +
+        '<span class="tilename">' + esc(d.name) + '</span>' +
+        '<span class="tilesub">' + esc(TYPE[d.type] || '') + '</span>' +
+        starBtn(d, fav, 'corner') +
+      '</button>'
+    );
+  }
+
+  /* 星标：叠在卡片右上角，44×44 的隐形热区；未收藏=空心灰，已收藏=实心金 */
+  function starBtn(d, fav, where) {
+    return '<span class="star' + (fav ? ' on' : '') + ' ' + (where === 'corner' ? 'corner' : '') + '"' +
+      ' data-fav="' + esc(d.id) + '" data-comm="' + esc(d.communityId) + '"' +
+      ' role="button" tabindex="0"' +
+      ' aria-pressed="' + (fav ? 'true' : 'false') + '"' +
+      ' aria-label="' + (fav ? '取消常用' : '设为常用') + '">' +
+      '<span class="starbg" aria-hidden="true">' + ICO.star + '</span></span>';
   }
 
   function body(state) {
@@ -322,7 +381,7 @@ h1 { margin: .3rem 0 0; font-size: 2.3rem; line-height: 1; letter-spacing: -.04e
       );
     }
     if (S.loading) {
-      return '<div class="list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>';
+      return '<div class="grid"><div class="sk tile"></div><div class="sk tile"></div><div class="sk tile"></div><div class="sk tile"></div></div>';
     }
     var list = state.doors || [];
     if (!list.length) {
@@ -332,14 +391,20 @@ h1 { margin: .3rem 0 0; font-size: 2.3rem; line-height: 1; letter-spacing: -.04e
     var mine = list.filter(function (d) { return favs[keyOf(d)]; });
     var rest = list.filter(function (d) { return !favs[keyOf(d)]; });
     var html = '';
+
     if (mine.length) {
-      html += '<div class="list">' + mine.map(function (d) { return doorCard(d, state); }).join('') + '</div>';
+      html += '<div class="split"><span>常用</span><span>' + mine.length + (rest.length ? '' : ' · 全部门') + '</span></div>';
+      html += '<div class="grid">' + mine.map(function (d) { return doorTile(d, state); }).join('') + '</div>';
+    } else if (rest.length) {
+      html += '<div class="split"><span>全部门</span><span>' + rest.length + '</span></div>';
     }
+
     if (rest.length) {
-      html += '<div class="split"><span>' + (mine.length ? '其他门' : '全部门') + '</span><span>' + rest.length + '</span></div>';
-      html += '<div class="list">' + rest.map(function (d) { return doorCard(d, state); }).join('') + '</div>';
+      if (mine.length) html += '<div class="split"><span>其他门</span><span>' + rest.length + '</span></div>';
+      html += '<div class="list">' + rest.map(function (d) { return doorRow(d, state); }).join('') + '</div>';
     }
-    return html + '<p class="foot"><span class="led on"></span>点星标收藏常用门 · 每 6 小时后台续期</p>';
+
+    return html + '<p class="foot"><span class="led on"></span>点星星设为常用 · 每 6 小时后台续期</p>';
   }
 
   function loginSheet() {
@@ -458,7 +523,10 @@ h1 { margin: .3rem 0 0; font-size: 2.3rem; line-height: 1; letter-spacing: -.04e
     var t = ev.target.closest ? ev.target.closest('[data-fav], [data-open], [id]') : null;
     if (!t) return;
     if (longPressed) { longPressed = false; ev.preventDefault(); ev.stopPropagation(); return; }
-    if (t.dataset && t.dataset.fav) { ev.preventDefault(); return toggleFav(t.dataset.fav, t.dataset.comm); }
+    if (t.dataset && t.dataset.fav) {
+      ev.preventDefault(); ev.stopPropagation();
+      return toggleFav(t.dataset.fav, t.dataset.comm);
+    }
     if (t.dataset && t.dataset.open) { ev.preventDefault(); return open(t.dataset.open, t.dataset.comm); }
     switch (t.id) {
       case 'btn-bind': case 'btn-account': showLogin(); break;
@@ -480,6 +548,10 @@ h1 { margin: .3rem 0 0; font-size: 2.3rem; line-height: 1; letter-spacing: -.04e
 
   app.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && (ev.target.id === 'f-mobile' || ev.target.id === 'f-code')) { ev.preventDefault(); submit(); }
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.fav) {
+      ev.preventDefault();
+      toggleFav(ev.target.dataset.fav, ev.target.dataset.comm);
+    }
   });
 
   document.addEventListener('visibilitychange', function () {
