@@ -95,8 +95,10 @@ function isMock() {
   if (_demo === null) {
     var v = null;
     try { v = typeof $argument === 'undefined' ? null : $argument; } catch (e) { v = null; }
-    if (v === null || v === undefined) v = read(K.mock, 'true');
-    _demo = String(v).toLowerCase() === 'true';
+    if (v === null || v === undefined) v = read(K.mock, 'false');
+    // 兼容 "true" / "demo=true" / 模板未被替换的 {demo} 等情况
+    var raw = String(v).toLowerCase();
+    _demo = raw === 'true' || /(^|[&,;\s])demo\s*=\s*true/.test(raw);
   }
   return _demo;
 }
@@ -138,23 +140,64 @@ function mockDoors() {
  * @param {Object} biz  参与签名的业务参数
  * @param {Object} opt  { sessionId, signedToken, body, timeout, headers }
  */
+/* 官方客户端通用头（QinlinOpen QinlinApi.commonHeaders，开源 MIT，协议常量非凭据） */
+function commonHeaders(token) {
+  var h = {
+    'User-Agent': 'Dart/3.8 (dart:io)',
+    'qversioncode': '3146',
+    'qchannel': 'google',
+    'qplatform': '0',
+    'qvendor': 'xiaomi'
+  };
+  if (token) h.sessionId = token;
+  return h;
+}
+
+function multipartBody(fields, boundary) {
+  var out = '';
+  Object.keys(fields).forEach(function (name) {
+    out += '--' + boundary + '\r\n';
+    out += 'Content-Disposition: form-data; name="' + name + '"\r\n\r\n';
+    out += String(fields[name]) + '\r\n';
+  });
+  out += '--' + boundary + '--\r\n';
+  return out;
+}
+
+/**
+ * 发一个带签名的 POST。
+ * @param {String} path   业务路径，如 /open/doorcontrol/v2/open
+ * @param {Object} biz    参与签名的业务参数
+ * @param {Object} opt    { sessionId, mode: 'json'|'multipart'|'none', timeout }
+ */
 function signedPost(path, biz, opt) {
   opt = opt || {};
   var nowMs = Date.now();
-  var noSession = opt.sessionId === '' || opt.signedToken === '';
+  var noSession = opt.sessionId === '';
   var token = noSession ? '' : core.normalizeSession(opt.sessionId || getSession());
   var signed = core.signParams(biz || {}, token, md5hex, nowMs);
+  var mode = opt.mode || 'json';
+
   var q = { sessionId: token };
   for (var k in signed) q[k] = signed[k];
   var url = core.GW + path + '?' + core.toQuery(q);
 
+  var headers = commonHeaders(token);
+  var body = '';
+  if (mode === 'json') {
+    headers['Content-Type'] = 'application/json; charset=utf-8';
+    body = JSON.stringify(signed);
+  } else if (mode === 'multipart') {
+    var boundary = 'qinlin-open-' + core.randomDigits(6) + Date.now().toString(36);
+    headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary;
+    body = multipartBody(signed, boundary);
+  }
+  if (opt.body !== undefined) body = opt.body;
+
   return new Promise(function (resolve) {
-    var headers = { 'Content-Type': 'application/json; charset=utf-8', 'User-Agent': 'Dart/3.10 (dart:io)', 'qversioncode': '3152' };
-    for (var h in (opt.headers || {})) headers[h] = opt.headers[h];
-    headers.sessionId = token;
     var timer = setTimeout(function () { resolve({ code: -2, ok: false, msg: '网络超时' }); }, opt.timeout || 15000);
     try {
-      $httpClient.post({ url: url, headers: headers, body: opt.body === undefined ? '' : opt.body }, function (err, resp, data) {
+      $httpClient.post({ url: url, headers: headers, body: body }, function (err, resp, data) {
         clearTimeout(timer);
         if (err) return resolve({ code: -1, ok: false, msg: '网络错误：' + (err.error || err.message || err) });
         var text = clip(data);
@@ -204,27 +247,51 @@ function openDoor(doorId, communityId) {
     appChannel: core.APP_CHANNEL,
     communityId: String(communityId),
     doorControlId: String(doorId)
-  }, { body: '' });
+  }, { mode: 'none' });
 }
 
 function fetchDoors() {
-  if (!sessionOf()) return Promise.resolve({ ok: false, code: 'NO_SESSION', msg: '未绑定会话', doors: [] });
-  return signedPost('/app/user/v2/queryAllUserDoorByCache', {}, { body: '', timeout: 18000 })
+  var sid = sessionOf();
+  if (!sid) return Promise.resolve({ ok: false, code: 'NO_SESSION', msg: '未绑定会话', doors: [] });
+
+  return signedPost('/app/user/v2/communityInfo', { method: 'communityInfo' }, { mode: 'json', timeout: 18000 })
     .then(function (r) {
-      if (r.code === 401 || /登录/.test(r.msg || '')) return { ok: false, code: 'NO_SESSION', msg: '会话失效，请重新绑定', doors: [] };
-      if (!r.ok) return { ok: false, code: String(r.code), msg: r.msg || '门列表接口返回异常', doors: [] };
-      var doors = core.normalizeDoors(r.data);
-      if (doors.length) {
-        writeJSON(K.doors, doors);
-        write(K.doorsAt, String(Date.now()));
-        var alive = {};
-        doors.forEach(function (d) { alive[d.communityId + '/' + d.id] = 1; });
-        var fv = favorites().filter(function (x) { return alive[x.communityId + '/' + x.id]; });
-        if (fv.length !== favorites().length) writeJSON(K.fav, fv);
-        var oldDef = readJSON(K.def, null);
-        if (!oldDef) writeJSON(K.def, { id: doors[0].id, communityId: doors[0].communityId });
-      }
-      return { ok: true, doors: doors, msg: r.msg };
+      if (r.code === 401 || /登录/.test(r.msg || '')) return { fail: 'NO_SESSION' };
+      var communities = core.readCommunities(r.data);
+      if (!communities.length) return { fail: r.msg || '没有查到小区列表' };
+      return Promise.all(communities.map(function (cid) {
+        return signedPost('/app/user/v2/queryAllUserDoorByCache', { communityId: String(cid) }, { mode: 'multipart', timeout: 18000 })
+          .then(function (d) {
+            if (d.code === 401) return { auth: true };
+            if (!d.ok) return { err: d.msg, doors: [] };
+            return { doors: core.normalizeDoors(d.data).map(function (x) {
+              if (!x.communityId) x.communityId = String(cid);
+              return x;
+            }) };
+          });
+      })).then(function (list) {
+        if (list.some(function (x) { return x.auth; })) return { fail: 'NO_SESSION' };
+        var seen = {}, doors = [];
+        list.forEach(function (x) { (x.doors || []).forEach(function (d) {
+          var k = d.communityId + '/' + d.id;
+          if (!seen[k]) { seen[k] = 1; doors.push(d); }
+        }); });
+        if (!doors.length) return { fail: (list[0] && list[0].err) || '门列表为空' };
+        return { doors: doors };
+      });
+    })
+    .then(function (res) {
+      if (res.fail === 'NO_SESSION') return { ok: false, code: 'NO_SESSION', msg: '会话失效，请重新绑定', doors: [] };
+      if (res.fail) return { ok: false, msg: res.fail, doors: [] };
+      writeJSON(K.doors, res.doors);
+      write(K.doorsAt, String(Date.now()));
+      var alive = {};
+      res.doors.forEach(function (d) { alive[d.communityId + '/' + d.id] = 1; });
+      var fv = favorites().filter(function (x) { return alive[x.communityId + '/' + x.id]; });
+      writeJSON(K.fav, fv);
+      var oldDef = readJSON(K.def, null);
+      if (!oldDef) writeJSON(K.def, { id: res.doors[0].id, communityId: res.doors[0].communityId });
+      return { ok: true, doors: res.doors, msg: '' };
     });
 }
 
@@ -253,7 +320,7 @@ function sendSms(mobile) {
   return new Promise(function (resolve) {
     var timer = setTimeout(function () { resolve({ ok: false, msg: '发送超时' }); }, 15000);
     var headers = { 'Content-Type': 'application/json; charset=utf-8' };
-    for (var k in q) headers[k] = q[k];   // 文章实测：这些字段必须在 header 且键名小写
+    for (var k in q) headers[k] = q[k];   // 实测：这些字段必须在 header 且键名小写
     $httpClient.post({ url: url, headers: headers, body: JSON.stringify({ mobile: mobile }) }, function (err, resp, data) {
       clearTimeout(timer);
       if (err) return resolve({ ok: false, msg: '网络错误' });
@@ -269,23 +336,44 @@ function loginWithSms(mobile, code) {
   code = String(code || '').trim();
   if (!/^\d{11}$/.test(mobile)) return Promise.resolve({ ok: false, msg: '手机号格式不对' });
   if (!/^\d{4,8}$/.test(code)) return Promise.resolve({ ok: false, msg: '验证码不完整' });
+  if (!AES_KEY) return Promise.resolve({ ok: false, msg: '缺少 AES 密钥，无法加密手机号' });
+
   var req;
   try { req = core.loginRequest(mobile, code, md5hex, Date.now(), AES_KEY); }
-  catch (e) { return Promise.resolve({ ok: false, msg: '缺少 AES 密钥，请在插件设置里填入后重新安装' }); }
-  return signedPost('/app/v1/login', {}, {
-    sessionId: '',
-    signedToken: '',
-    body: JSON.stringify(req.body),
-    headers: { appid: APP_ID, appsecret: APP_SECRET, protocol: '1', source: OS_SOURCE }
-  }).then(function (r) {
-    var sid = core.readSession(r.data) || core.sniffSession(r.raw);
-    if (r.ok && sid) {
-      saveSession(sid, r.data && (r.data.nickName || r.data.nickname));
-      write('qinlin.phone', mobile);
-      return { ok: true, msg: '绑定成功' };
+  catch (e) { return Promise.resolve({ ok: false, msg: '加密失败：' + e.message }); }
+
+  // query: sessionId 留空 + mobile（网关拼签名原文时会从请求参数取值）
+  var q = { sessionId: '', mobile: mobile };
+  for (var k in req.query) if (k !== 'sessionId') q[k] = req.query[k];
+  var url = core.GW + '/app/v1/login?' + core.toQuery(q);
+  var headers = commonHeaders('');
+  headers['Content-Type'] = 'application/json; charset=utf-8';
+  headers.appChannel = String(core.APP_CHANNEL);
+
+  return new Promise(function (resolve) {
+    var timer = setTimeout(function () { resolve({ ok: false, msg: '登录超时' }); }, 15000);
+    try {
+      $httpClient.post({ url: url, headers: headers, body: JSON.stringify(req.body) }, function (err, resp, data) {
+        clearTimeout(timer);
+        if (err) return resolve({ ok: false, msg: '网络错误：' + (err.error || err.message || err) });
+        var text = clip(data);
+        var parsed = core.parseBody(text) || {};
+        var sid = core.readSession(parsed.data) || core.sniffSession(text);
+        if (sid) {
+          saveSession(sid, parsed.data && (parsed.data.nickName || parsed.data.nickname));
+          write('qinlin.phone', mobile);
+          return resolve({ ok: true, msg: '绑定成功' });
+        }
+        resolve({
+          ok: false,
+          code: parsed.code,
+          msg: parsed.message || (parsed.code === 401 ? '验证码错误或已过期' : '登录失败')
+        });
+      });
+    } catch (e) {
+      clearTimeout(timer);
+      resolve({ ok: false, msg: '请求构造失败：' + e.message });
     }
-    if (sid) return { ok: true, msg: '已接管会话' };
-    return { ok: false, code: r.code, msg: r.msg || (r.code === 401 ? '验证码错误或已过期' : '登录失败') };
   });
 }
 

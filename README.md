@@ -62,20 +62,25 @@ hostname = door.test, mobileapi3.qinlinkeji.com
 
 ## 切到真实开门
 
-live 需要三个客户端内置常量，仓库不提供，自己从 `libapp.so` 的字符串表里取（文章有 `strings` 的搜法）：
+live 需要三个客户端内置的**协议常量**（不是用户凭据）。它们与 MIT 开源客户端 [Presley-Liang/QinlinOpen](https://github.com/Presley-Liang/QinlinOpen) 的 `QinlinApi.kt` 一致：
 
-| 常量 | 用途 | 写到 |
+| 常量 | 值 | 用途 |
 |---|---|---|
-| `aesKey` | 32 位 hex，加密登录时的 `mobile` | `config.local.json` |
-| `appSecret` | 短信接口签名密钥 | 同上 |
-| `appId` | 默认 `ql` | 同上 |
+| `appId` | `gbDjIZQSOpCMX49P` | 短信接口签名 |
+| `appSecret` | `OKFoQ9MmNXQtcyXROo4PnaFkfDPTHuDg` | 短信接口签名 |
+| `aesKey` | `FBC213C4C7BEEBD2AA4EDBF0F681C41B` | AES-128-ECB 加密登录的 `mobile` |
+| `signingSalt` | `qiAnlPinP` | 请求签名盐 |
+
+仓库里的 `scripts/qinlin-primitive.js` 已经按 live 模式构建（含上述常量）；`config.local.json` 是可覆盖它们的入口：
 
 ```bash
-cp config.local.example.json config.local.json   # 填好
-node build.js                                    # 生成 live 版 plugin/qinlin-door.lpx
+cp config.local.example.json config.local.json   # 想改常量时
+node build.js                                    # 重新生成 plugin + scripts
 ```
 
-重新导入插件，把 **演示模式** 关掉，页面里登录一次（手机号 + 短信验证码）即可。之后每 6 小时的 cron 会替你看住会话。
+装好后在插件设置里把 **演示模式关掉**，页面里用手机号 + 短信验证码登录一次即可。之后每 6 小时的 cron 会替你看住会话。
+
+> 常量随官方版本变化，若某天登录返回签名错误，按 [QinlinOpen](https://github.com/Presley-Liang/QinlinOpen) 的最新值更新 `config.local.json` 重新构建。
 
 ---
 

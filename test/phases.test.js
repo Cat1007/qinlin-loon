@@ -21,6 +21,7 @@ function run(extra) {
     setTimeout: setTimeout,
     clearTimeout: clearTimeout,
     $loon: 'iPhone15,2 18.0 3.5.1(1010)',
+    $argument: 'demo=true',
     $httpClient: { post: function (o, cb) { ctx.__http = (ctx.__http || []).concat([o.url]); cb({ error: 'test' }, null, ''); } },
     $done: function (r) { ctx.__done = r; }
   };
@@ -44,6 +45,13 @@ assert.strictEqual(api.__done.response.status, 200);
 var st = JSON.parse(api.__done.response.body);
 assert.ok(st.doors.length > 0, '演示模式应有门');
 assert.ok(!api.__http, '状态接口不应该出网');
+
+/* 2b. 关掉演示（demo=false）→ 不返回假门，进入待登录状态 */
+var liveCtx = run({ $argument: 'demo=false', $request: { url: 'http://door.test/api/state', method: 'GET', headers: {}, body: '' } });
+var liveSt = JSON.parse(liveCtx.__done.response.body);
+assert.strictEqual(liveSt.mode, 'live', 'demo=false 时应为 live 模式');
+assert.strictEqual(liveSt.doors.length, 0, 'live 模式下不能出现演示门');
+assert.strictEqual(liveSt.session, '', 'live 且未登录时不应有会话');
 
 /* 3. request 时机 + 别的域名 → 什么都不做（$done 未被调用 = 放行） */
 var pass = run({ $request: { url: 'https://www.baidu.com/', method: 'GET', headers: {}, body: '' } });
@@ -97,6 +105,7 @@ function runExt(url) {
     $utils: { md5: function (s) { return crypto.createHash('md5').update(String(s), 'utf8').digest('hex'); } },
     console: { log: function () {} },
     setTimeout: setTimeout, clearTimeout: clearTimeout, $loon: 'iPhone15,2 18.0 3.5.1(1010)',
+    $argument: 'demo=true',
     $httpClient: { post: function (o, cb) { cb({ error: 'test' }, null, ''); } },
     $request: { url: url, method: 'GET', headers: {}, body: '' },
     $done: function (r) { ctx.__done = r; }
@@ -112,5 +121,6 @@ var extApi = runExt('http://door.test/api/state');
 assert.strictEqual(JSON.parse(extApi.__done.response.body).doors.length > 0, true, '外置脚本：接口应返回演示门');
 
 console.log('✔ 三时机分派全部正确（首页 / 接口 / 放行 / 嗅探 / 定时）');
+console.log('✔ 演示开关生效（demo=false → live 且无假门）');
 console.log('✔ 插件结构正确（http-request 返回页面，rewrite 段不放脚本）');
 console.log('✔ 外置脚本可独立运行（首页 / 接口）');

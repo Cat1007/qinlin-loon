@@ -358,6 +358,29 @@ function normDoor(d, fallbackGroup) {
 }
 
 /**
+ * 从 communityInfo 响应里捞出所有 communityId（结构可能嵌套，逐层扫）
+ */
+function readCommunities(root) {
+  var out = [], seen = {};
+  function visit(v, depth) {
+    if (!v || depth > 6) return;
+    if (Array.isArray(v)) { v.forEach(function (x) { visit(x, depth + 1); }); return; }
+    if (typeof v !== 'object') return;
+    var id = v.communityId !== undefined ? v.communityId : v.communityID;
+    if (id !== undefined && id !== null && String(id).trim() !== '' && String(id) !== '0') {
+      var k = String(id);
+      if (!seen[k]) { seen[k] = 1; out.push(k); }
+    }
+    Object.keys(v).forEach(function (k2) { visit(v[k2], depth + 1); });
+  }
+  // data 可能是字符串化 JSON
+  var node = root;
+  if (typeof node === 'string') node = parseBody(node);
+  visit(node, 0);
+  return out;
+}
+
+/**
  * 把 queryAllUserDoorByCache（或 queryUserDoorByCache）的 data 折叠成扁平门列表
  * 顺序：常用 → 小区大门 → 楼栋单元门 → 自定义门，去重。
  */
@@ -425,6 +448,7 @@ module.exports = {
   readSession: readSession,
   sniffSession: sniffSession,
   normalizeDoors: normalizeDoors,
+  readCommunities: readCommunities,
   typeLabel: typeLabel,
   maskMobile: maskMobile,
   loginRequest: loginRequest,

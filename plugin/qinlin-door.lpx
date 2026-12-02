@@ -7,10 +7,10 @@
 #!tag=门禁, 社区, 工具
 #!system=iOS, iPadOS
 #!loon_version=3.5.1(983)
-#!date=2026-12-03 02:03:05
+#!date=2026-12-03 02:07:06
 
 [Argument]
-demo = switch,true,tag=演示模式,desc=只返回假门，不连接亲邻服务器
+demo = switch,false,tag=演示模式,desc=只返回假门，不连接亲邻服务器
 
 [General]
 bypass-tun =
@@ -26,7 +26,7 @@ door.test = 127.0.0.1
 # 返回自定义 HTML 只能靠 http-request 脚本的 $done({response})。
 # [rewrite] 段只支持改 URL / 改 header / 302 / reject 系列，写 script-path 进去会被丢弃（整段变空，配置页不显示）。
 [script]
-http-request ^https?:\/\/door\.test\/ script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, requires-body=true, timeout=30, tag=亲邻开门
+http-request ^https?:\/\/door\.test\/ script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, requires-body=true, timeout=30, tag=亲邻开门, argument="demo={demo}"
 
 # 顺手截官方 App 登录/续期时的新 sessionId（只读响应体，不改任何内容）
 http-response ^https?:\/\/mobileapi3\.qinlinkeji\.com\/api\/(app|open|user)\/ script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, requires-body=true, timeout=30, tag=亲邻开门 抓会话

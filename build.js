@@ -33,7 +33,7 @@ var APP_ID = cfg.appId || 'ql';
 var appSecret = cfg.appSecret || '';
 var aesKey = cfg.aesKey || '';
 if (!/^[0-9a-fA-F]{32}$/.test(aesKey)) aesKey = '';
-if (!/^[0-9a-fA-F]{16,64}$/.test(appSecret)) appSecret = '';
+if (!/^[A-Za-z0-9_-]{8,80}$/.test(appSecret)) appSecret = '';  // appsecret 不是 hex
 
 var css = read('src/app.css');
 var js = read('src/app.js');
@@ -176,7 +176,7 @@ var plugin = [
   '# 返回自定义 HTML 只能靠 http-request 脚本的 $done({response})。',
   '# [rewrite] 段只支持改 URL / 改 header / 302 / reject 系列，写 script-path 进去会被丢弃（整段变空，配置页不显示）。',
   '[script]',
-  'http-request ^https?:\\/\\/' + hostPattern + '\\/ script-path=' + scriptUrl + ', requires-body=true, timeout=30, tag=' + title,
+  'http-request ^https?:\\/\\/' + hostPattern + '\\/ script-path=' + scriptUrl + ', requires-body=true, timeout=30, tag=' + title + ', argument="demo={demo}"',
   '',
   '# 顺手截官方 App 登录/续期时的新 sessionId（只读响应体，不改任何内容）',
   'http-response ^https?:\\/\\/mobileapi3\\.qinlinkeji\\.com\\/api\\/(app|open|user)\\/ script-path=' + scriptUrl + ', requires-body=true, timeout=30, tag=' + title + ' 抓会话',
@@ -221,6 +221,7 @@ console.log('  模式：' + (aesKey && appSecret ? 'live' : 'partial/demo') + ' 
     $loon: 'selfcheck',
     $httpClient: { post: function (o, cb) { cb({ error: 'selfcheck' }, null, ''); } },
     $request: { url: 'http://' + HOST + '/api/state', method: 'GET', headers: {}, body: '' },
+    $argument: 'demo=true',
     $done: function (r) { ctx.__result = r; }
   };
   vm.createContext(ctx);
@@ -247,6 +248,7 @@ console.log('  模式：' + (aesKey && appSecret ? 'live' : 'partial/demo') + ' 
       $loon: 'selfcheck',
       $httpClient: { post: function (o, cb) { cb({ error: 'selfcheck' }, null, ''); } },
       $request: { url: url, method: method, headers: {}, body: body || '' },
+      $argument: 'demo=true',
       $done: function (r) { ctx.__result = r; }
     };
     vm.createContext(ctx);
