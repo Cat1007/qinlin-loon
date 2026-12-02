@@ -290,7 +290,7 @@ function page(path, data) {
   if (p === '/sw.js') {
     return { h: { 'Content-Type': 'application/javascript; charset=utf-8' }, b: data.sw };
   }
-  if (p === '/apple-touch-icon.png' || p === '/icon-180.png') {
+  if (p === '/favicon.ico' || p === '/apple-touch-icon.png' || p === '/icon-180.png') {
     var b64 = String(data.icon || '').replace(/^data:image\/png;base64,/, '');
     return { h: { 'Content-Type': 'image/png' }, b: b64, base64: true };
   }

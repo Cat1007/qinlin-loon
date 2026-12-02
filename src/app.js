@@ -58,17 +58,31 @@
     });
   }
 
-  /* ---------- 网络 ---------- */
-  function api(path, body) {
-    var opt = { method: body ? 'POST' : 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error' };
-    if (body) { opt.headers = { 'Content-Type': 'application/json' }; opt.body = JSON.stringify(body); }
+  /* ---------- 网络 ----------
+   * 一律 GET + query：http-request 阶段读 body 有不确定性，
+   * GET 没有 body，Loon 侧解析最稳。 */
+  function api(path, params) {
+    var qs = '';
+    if (params && typeof params === 'object') {
+      qs = '?' + Object.keys(params).map(function (k) {
+        return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
+      }).join('&');
+    }
+    var opt = { method: 'GET', cache: 'no-store', credentials: 'omit' };
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = null;
     if (ctrl) { opt.signal = ctrl.signal; timer = setTimeout(function () { ctrl.abort(); }, 14000); }
-    return fetch(API + path, opt)
-      .then(function (r) { return r.json(); })
-      .catch(function () { return { ok: false, msg: '连不上 Loon，确认插件已启用' }; })
-      .then(function (j) { if (timer) clearTimeout(timer); return j; });
+    return fetch(API + path + qs, opt)
+      .then(function (r) { return r.text(); })
+      .then(function (t) {
+        if (timer) clearTimeout(timer);
+        try { return JSON.parse(t); }
+        catch (e) { return { ok: false, msg: '返回不是 JSON：' + String(t).slice(0, 80) }; }
+      })
+      .catch(function (e) {
+        if (timer) clearTimeout(timer);
+        return { ok: false, msg: '请求失败：' + ((e && e.message) || '网络错误') };
+      });
   }
 
   /* ---------- 提示 ---------- */
@@ -211,7 +225,7 @@
 
   /* ---------- 动作 ---------- */
   function refresh(force) {
-    return api('state' + (force ? '?fresh=1' : '')).then(function (r) {
+    return api('state', force ? { fresh: 1 } : null).then(function (r) {
       if (r && r.session !== undefined) {
         S.state = r;
         S.doors = r.doors || [];
@@ -269,7 +283,7 @@
       if (r.ok) {
         S.sheet = false;
         toast('登录成功', 'ok');
-        refresh(true).then(function () { if (!(S.doors || []).length) api('sync', {}).then(function () { refresh(true); }); });
+        refresh(true).then(function () { if (!(S.doors || []).length) api('sync').then(function () { refresh(true); }); });
       } else {
         S.err = r.msg || '登录失败';
         paint();
@@ -307,7 +321,7 @@
       case 'btn-bind': case 'btn-account': showLogin(); break;
       case 'btn-cancel': closeLogin(); break;
       case 'btn-submit': submit(); break;
-      case 'btn-sync': toast('同步中…'); api('sync', {}).then(function () { refresh(true); }); break;
+      case 'btn-sync': toast('同步中…'); api('sync').then(function () { refresh(true); }); break;
     }
   });
 

@@ -78,11 +78,16 @@ var plug = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'qinlin-door.lpx
 });
 
 var scriptSec = plug.split('[script]')[1].split('[mitm]')[0];
-assert.ok(/http-request \^https\?:\\\/\\\/door\\\.test\\\/ script-path=https:\/\//.test(scriptSec),
-  '首页必须由 http-request 脚本拦截（rewrite 段没有返回自定义 HTML 的能力）');
+var reqRules = scriptSec.split('\n').filter(function (l) { return l.trim().indexOf('http-request') === 0; });
+assert.ok(reqRules.length >= 2, '静态与接口必须拆成多条 http-request 规则');
+assert.ok(reqRules.some(function (l) { return /api\\\//.test(l); }), '必须有一条专门匹配 /api/ 的规则');
+assert.ok(reqRules.some(function (l) { return l.indexOf('(\\?.*)?$') >= 0; }), '必须有一条专门匹配页面根路径的规则');
+assert.ok(reqRules.every(function (l) { return l.indexOf('requires-body') < 0; }), 'http-request 全是 GET，不该带 requires-body');
+assert.ok(reqRules.every(function (l) { return l.indexOf('script-path=') > 0; }), '每条规则都要指向外置脚本');
 assert.ok(/http-response .*mobileapi3/.test(scriptSec), '抓会话必须是 http-response 脚本');
 assert.ok(/cron "/.test(scriptSec), '必须有 cron 后台任务');
 assert.ok(/network-changed /.test(scriptSec), '必须有 network-changed 任务');
+assert.ok(/^DOMAIN,door\.test,DIRECT$/m.test(plug), '必须有 DIRECT 兜底，避免未命中时掉进 final');
 
 /* 如果真出现 [rewrite] 节，里面绝不能有 script-path（Loon 会丢弃该行，整段变空） */
 var rewriteLines = plug.split('\n');
@@ -94,6 +99,7 @@ if (rwStart >= 0) {
 }
 assert.ok(plug.indexOf('[Script:') < 0, '不能内联 [Script:xxx.js]');
 assert.ok(plug.indexOf('REJECT') < 0, '不能出现 REJECT（会掐断连接）');
+assert.ok(/^DOMAIN,door\.test,DIRECT$/m.test(plug), '必须有 DIRECT 兜底，避免未命中时掉进 final 走代理');
 assert.ok(Buffer.byteLength(plug, 'utf8') < 4000, '插件本体应保持精简');
 
 /* 7. 外置脚本可以独立跑起来（证明发布出去的那份是完整可用的） */

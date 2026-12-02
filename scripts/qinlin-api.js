@@ -462,15 +462,32 @@ function bodyJSON(text) {
   return v && typeof v === 'object' ? v : {};
 }
 
+function queryParams(url) {
+  var out = {};
+  var i = String(url || '').indexOf('?');
+  if (i < 0) return out;
+  String(url).slice(i + 1).split('&').forEach(function (pair) {
+    if (!pair) return;
+    var k = pair.split('=')[0];
+    var v = pair.slice(k.length + 1);
+    try { out[decodeURIComponent(k)] = decodeURIComponent(v.replace(/\+/g, ' ')); }
+    catch (e) { out[k] = v; }
+  });
+  return out;
+}
+
 function routeApi(req) {
+  try { return routeApiInner(req); }
+  catch (e) { return reply(200, { ok: false, msg: '脚本异常：' + (e && e.message ? e.message : e) }); }
+}
+
+function routeApiInner(req) {
   var m = String(req.url || '').match(/\/api\/([a-z]+)(?:\?.*)?$/i);
   if (!m) return reply(404, { ok: false, msg: 'unknown api' });
   var action = m[1].toLowerCase();
-  var body = bodyJSON(req.body);
-
-  if (req.method === 'OPTIONS') {
-    return $done({ response: { status: 204, headers: corsHeaders(), body: '' } });
-  }
+  var body = queryParams(req.url);
+  var posted = bodyJSON(req.body);
+  for (var bk in posted) if (body[bk] === undefined) body[bk] = posted[bk];
 
   if (action === 'state') {
     return reply(200, state());
@@ -617,6 +634,13 @@ function cspSupported() {
 }
 
 function serveStatic(req) {
+  try { return serveStaticInner(req); }
+  catch (e) {
+    return $done({ response: { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, body: '页面渲染失败：' + (e && e.message ? e.message : e) } });
+  }
+}
+
+function serveStaticInner(req) {
   var p = core.pagePath(req.url);
   var pg = core.page(p, pageData());
   if (pg) {
