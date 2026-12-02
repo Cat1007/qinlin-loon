@@ -7,9 +7,9 @@
  *   node preview/server.js            # http://127.0.0.1:8787
  *   .../open?doorId=1000001&communityId=1234
  *
- * 把 http://door.local 指到本机（可选）：
- *   sudo sh -c 'echo "127.0.0.1 door.local" >> /etc/hosts'
- * 然后用 http://door.local:8787 打开，体验最接近真机。
+ * 把 http://door.test 指到本机（可选）：
+ *   sudo sh -c 'echo "127.0.0.1 door.test" >> /etc/hosts'
+ * 然后用 http://door.test:8787 打开，体验最接近真机。
  */
 'use strict';
 
@@ -65,7 +65,7 @@ function handle(req, res) {
   req.on('data', function (c) { chunks.push(c); });
   req.on('end', function () {
     var body = Buffer.concat(chunks).toString('utf8');
-    var url = 'http://door.local' + req.url;
+    var url = 'http://door.test' + req.url;
     var doneCalled = false;
     var $request = {
       url: url,

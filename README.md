@@ -1,8 +1,8 @@
-# 亲邻开门 · Loon 插件（door.local）
+# 亲邻开门 · Loon 插件（door.test）
 
 官方 App 的开屏广告 → 等跳转 → 找门 → 点开门，压成**桌面点一下**的静默开门。
 
-界面由 Loon 在虚拟域名 `http://door.local/` 上直接吐出，Safari「添加到主屏幕」后就是全屏独立 App；开门请求由 Loon 脚本按协议**重新签名**，页面里**永远看不到 sessionId**。后台 cron 每 6 小时静默续期，你打开时永远是「已经能用」的状态。
+界面由 Loon 在虚拟域名 `http://door.test/` 上直接吐出，Safari「添加到主屏幕」后就是全屏独立 App；开门请求由 Loon 脚本按协议**重新签名**，页面里**永远看不到 sessionId**。后台 cron 每 6 小时静默续期，你打开时永远是「已经能用」的状态。
 
 ![深色界面](assets/preview-dark.png)
 
@@ -28,7 +28,7 @@
    ```
    （或下载 [plugin/qinlin-door.lpx](plugin/qinlin-door.lpx) 导入）
 2. 插件默认启用、**演示模式 开**。
-3. Safari 打开 **`http://door.local/`**（是 http）。
+3. Safari 打开 **`http://door.test/`**（是 http，不是 https，也不要加 www）。
 4. 分享 → **添加到主屏幕**，打开「作为网页 App 打开」。
 5. 点门 → 「已开门 · 演示回包」，链路通了。
 
@@ -40,13 +40,13 @@
 
 ```
 [Host]
-door.local = 127.0.0.1
+door.test = 127.0.0.1
 
 [Script]
 request if ${url} ~= /^https?:\/\/door\.local\//i then script("qinlin-primitive.js") with tag="亲邻开门 · 本地页面"
 ```
 
-> ⚠️ 如果你之前看到的是 `[Rule] DOMAIN,door.local,REJECT` 那一版：REJECT 会在规则层直接把连接掐掉，脚本没有机会执行，Safari 就会一直转圈。**v1.0.2 起已改为 Host 就地改写 + request 脚本回响应。** 升级时请先在 Loon 里删掉旧插件再重新导入。
+> ⚠️ 如果你之前看到的是 `[Rule] DOMAIN,door.test,REJECT` 那一版：REJECT 会在规则层直接把连接掐掉，脚本没有机会执行，Safari 就会一直转圈。**v1.0.2 起已改为 Host 就地改写 + request 脚本回响应。** 升级时请先在 Loon 里删掉旧插件再重新导入。
 
 ## 切到真实开门
 
@@ -71,17 +71,17 @@ node build.js                                    # 生成 live 版 plugin/qinlin
 
 ```
 Safari / 主屏幕 App
-  │ GET  http://door.local/           → Loon 内联 HTML（CSS/JS/图标全内联）
-  │ GET  http://door.local/api/state  → 本地状态：会话、缓存门列表、收藏
-  │ POST http://door.local/api/open   → Loon 现签现发，真正 POST 到 mobileapi3.qinlinkeji.com
-  │ POST http://door.local/api/fav    → 收藏 / 取消收藏，写 Loon 持久存储
+  │ GET  http://door.test/           → Loon 内联 HTML（CSS/JS/图标全内联）
+  │ GET  http://door.test/api/state  → 本地状态：会话、缓存门列表、收藏
+  │ POST http://door.test/api/open   → Loon 现签现发，真正 POST 到 mobileapi3.qinlinkeji.com
+  │ POST http://door.test/api/fav    → 收藏 / 取消收藏，写 Loon 持久存储
   ▼
 Loon Script · cron "7 */6 * * *"
   └ 每 6 小时：personal/info 续期（滑动过期）+ 超过 30 分钟未刷新则重拉门列表
 ```
 
 关键设计：
-- **页面与凭据隔离**：前端只与 `door.local` 通信（CSP `connect-src 'self'`），sessionId 只存在 Loon 的持久存储里。
+- **页面与凭据隔离**：前端只与 `door.test` 通信（CSP `connect-src 'self'`），sessionId 只存在 Loon 的持久存储里。
 - **同门去重**：1.6 秒内重复点同一扇门只发一次，防手抖。
 - **Service Worker 只缓存壳**：`/api/` 永不进缓存，开门永远实时签名。
 
@@ -107,7 +107,7 @@ node build.js            # 构建 + 自检（含收藏读写）
 node preview/server.js   # http://127.0.0.1:8787
 ```
 
-想更接近真机：`sudo sh -c 'echo "127.0.0.1 door.local" >> /etc/hosts'`，开 `http://door.local:8787`。
+想更接近真机：`sudo sh -c 'echo "127.0.0.1 door.test" >> /etc/hosts'`，开 `http://door.test:8787`。
 
 ## 边界
 

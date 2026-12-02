@@ -31,7 +31,7 @@ function run(extra) {
 }
 
 /* 1. request 时机 + 本地域名 → 返回页面，而不是发请求出去 */
-var home = run({ $request: { url: 'http://door.local/', method: 'GET', headers: {}, body: '' } });
+var home = run({ $request: { url: 'http://door.test/', method: 'GET', headers: {}, body: '' } });
 assert.ok(home.__done && home.__done.response, '首页应该由脚本直接返回');
 assert.strictEqual(home.__done.response.status, 200);
 assert.ok(/text\/html/.test(home.__done.response.headers['Content-Type']));
@@ -39,7 +39,7 @@ assert.ok(home.__done.response.body.indexOf('apple-mobile-web-app-capable') > 0,
 assert.ok(!home.__http, '不应该向外发任何请求');
 
 /* 2. request 时机 + /api/ → 返回 JSON */
-var api = run({ $request: { url: 'http://door.local/api/state', method: 'GET', headers: {}, body: '' } });
+var api = run({ $request: { url: 'http://door.test/api/state', method: 'GET', headers: {}, body: '' } });
 assert.strictEqual(api.__done.response.status, 200);
 var st = JSON.parse(api.__done.response.body);
 assert.ok(st.doors.length > 0, '演示模式应有门');
@@ -62,4 +62,15 @@ assert.strictEqual(Object.keys(sniff.__done).length, 0, 'response 阶段应原�
 var cron = run({});
 assert.ok(!cron.__done || cron.__done.response === undefined, 'cron 阶段不应生成任何响应');
 
+/* 6. 插件本身：路由必须是 Host + Rewrite + Script，且绝不能出现会掐断连接的 REJECT 规则 */
+var plug = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'qinlin-door.lpx'), 'utf8');
+assert.ok(/\[Host\]\s*\ndoor\.test = 127\.0\.0\.1/.test(plug), '插件必须有 [Host] door.test = 127.0.0.1');
+assert.ok(/request if \$\{url\} ~= \/\^https\?:.*response\.body\.mock\("html"/.test(plug), '首页必须由 Rewrite 直接返回');
+// 只看真正生效的行（去掉注释），注释里提到 REJECT 是给后来人看的路由说明
+var live = plug.split('\n').filter(function (l) { return l.trim() && l.trim().indexOf('#') !== 0; }).join('\n');
+assert.ok(live.indexOf('REJECT') < 0, '生效配置里不能出现 REJECT（会掐断连接，Safari 一直转圈）');
+assert.strictEqual(plug.split('`').length % 2, 1, 'Rewrite 的 raw string 反引号必须成对');
+assert.ok(plug.indexOf('apple-mobile-web-app-capable') > 0, 'Rewrite 里必须带完整的 PWA 页面');
+
 console.log('✔ 三时机分派全部正确（首页 / 接口 / 放行 / 嗅探 / 定时）');
+console.log('✔ 插件路由正确（Host + Rewrite + Script，无 REJECT）');

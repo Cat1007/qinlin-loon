@@ -5,7 +5,7 @@
  *
  *   node build.js                  # 用 config.local.json 里的密钥（若有）
  *   node build.js --demo           # 强制演示模式，不注入任何密钥
- *   node build.js --base http://x  # 改虚拟域名（默认 http://door.local）
+ *   node build.js --base http://x  # 改虚拟域名（默认 http://door.test）
  */
 'use strict';
 
@@ -15,10 +15,12 @@ var crypto = require('crypto');
 
 var ROOT = __dirname;
 var DEMO = process.argv.indexOf('--demo') >= 0;
-var BASE = 'http://door.local';
+var BASE = 'http://door.test';
 var bi = process.argv.indexOf('--base');
 if (bi >= 0 && process.argv[bi + 1]) BASE = process.argv[bi + 1].replace(/\/+$/, '');
 var HOST = BASE.replace(/^https?:\/\//, '');
+/* 默认用 .test（RFC 2606 保留域名，mDNS 不接管，iOS 上不会卡在 .local 解析） */
+if (HOST.indexOf('.') < 0) HOST += '.test';
 
 function read(p) { return fs.readFileSync(path.join(ROOT, p), 'utf8'); }
 
@@ -92,6 +94,10 @@ apiSrc = apiSrc
 
 coreSrc = coreSrc.replace('var TEMPLATE = null;', 'var TEMPLATE = ' + JSON.stringify(template) + ';');
 
+var hostRe = '';   // 构建时拼好的 URL 正则（Rewrite 条件用）
+var rewriteHome = 'request if ${url} ~= /^https?:\\/\\/' + HOST.replace(/\./g, '\\.') +
+  '(\\/|:|$)/i then response.body.mock("html", `' + shell + '`, 200)';
+
 var script =
   '/*\n * 亲邻开门 · 单文件引擎（build.js 生成，勿手改）\n' +
   ' * 生成时间：' + new Date().toISOString() + '\n' +
@@ -121,6 +127,9 @@ var DEBUG_OUT = path.join(ROOT, '.qinlin-primitive.debug.js');
 fs.writeFileSync(DEBUG_OUT, script);
 
 /* ---------- 插件 ---------- */
+/* ---------- 插件：首页用 Rewrite 兜底，API 走 Script ---------- */
+var hostPattern = HOST.replace(/\./g, '\\.');
+
 var plugin = [
   '#!name = ' + title,
   '#!desc = 把官方 App 的开广告、等半天，换成桌面点一下的静默开门。网页界面由 Loon 本地托管（' + BASE + '/），可添加到 iOS 主屏幕当独立 App 用；开门请求在 Loon 内签名发出，页面看不到 sessionId。' + (aesKey && appSecret ? '' : '（当前为演示构建：只返回假门，不会碰真实门锁。）'),
@@ -143,13 +152,19 @@ var plugin = [
   '[General]',
   'bypass-tun = 192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,*.local',
   '',
-  '# 注意：这里不能写 DOMAIN,' + HOST + ',REJECT。REJECT 会在本地直接把请求掐断（Safari 表现为一直转圈），',
-  '# 脚本根本没机会运行。正确做法是 [Host] 就地改写 + 一条能命中所有路径的 request 脚本在里面回响应。',
+  '# 路由说明（踩过三个坑，别改回去）：',
+  '# 1) 不能用 DOMAIN,' + HOST + ',REJECT —— 直接掐连接，Safari 只会转圈，脚本没有机会跑；',
+  '# 2) 不要用 .local —— iOS 优先走 mDNS，Loon 可能拿不到这个域名（请求记录里看不到）；',
+  '# 3) 首页交给 [Rewrite] 直接吐 HTML，/api/* 交给 [Script]，两条路互不影响。',
   '[Host]',
   HOST + ' = 127.0.0.1',
   '',
+  '# 首页走 Rewrite：request 阶段直接吐 HTML，先于 Script 执行。',
+  '# 这样即使 [Host] 在某些系统上被拿去发 DNS（.local 会被 mDNS 拦住），页面依然出得来。',
+  'request if ${url} ~= /^https?:\\/\\/' + hostPattern + '\\/(\\?.*)?$/i then response.body.mock("html", `__HOME_HTML__`, 200, false) | response.header.set("Cache-Control", "no-store") | response.header.set("X-Content-Type-Options", "nosniff") | response.header.set("Referrer-Policy", "no-referrer")',
+  '',
   '[Script]',
-  '# 本地界面总入口：先于任何其他脚本命中（必须是 URL Guard，否则 response 脚本无效）',
+  '# API 与兜底：本地域名下的所有非首页请求（/api/*、/sw.js、/icon）都交给脚本',
   'request if ${url} ~= /^https?:\\/\\/' + HOST.replace(/\./g, '\\.') + '\\//i then script("__QINLIN_PRIMITIVE__") with tag="亲邻开门 · 本地页面"',
   'network-changed then script("__QINLIN_PRIMITIVE__") with tag="亲邻开门 · 保活"',
   'cron "7 */6 * * *" then script("__QINLIN_PRIMITIVE__") with tag="亲邻开门 · 后台续期", timeout=60',
@@ -163,7 +178,8 @@ var plugin = [
 
 var pluginDesc = plugin;
 var fixed = pluginDesc
-  .replace(/__QINLIN_PRIMITIVE__/g, 'qinlin-primitive.js');
+  .replace(/__QINLIN_PRIMITIVE__/g, 'qinlin-primitive.js')
+  .replace(/__HOME_HTML__/g, function () { return shell.replace(/`/g, '\u0060').replace(/\$\{/g, '\\${'); });
 
 var finalScript = script.replace(/亲邻开门/g, title);
 
@@ -193,7 +209,7 @@ console.log('  模式：' + (aesKey && appSecret ? 'live' : 'partial/demo') + ' 
     clearTimeout: clearTimeout,
     $loon: 'selfcheck',
     $httpClient: { post: function (o, cb) { cb({ error: 'selfcheck' }, null, ''); } },
-    $request: { url: 'http://door.local/api/state', method: 'GET', headers: {}, body: '' },
+    $request: { url: 'http://' + HOST + '/api/state', method: 'GET', headers: {}, body: '' },
     $done: function (r) { ctx.__result = r; }
   };
   vm.createContext(ctx);
@@ -226,14 +242,14 @@ console.log('  模式：' + (aesKey && appSecret ? 'live' : 'partial/demo') + ' 
     vm.runInContext(finalScript, ctx);
     return JSON.parse(ctx.__result.response.body);
   }
-  var st0 = run('http://door.local/api/state', 'GET');
+  var st0 = run('http://' + HOST + '/api/state', 'GET');
   if (st0.favorites.length !== 0) throw new Error('self-check: 初始收藏应为空');
-  var fv = run('http://door.local/api/fav', 'POST', JSON.stringify({ doorId: '1000003', communityId: '1234', on: true }));
+  var fv = run('http://' + HOST + '/api/fav', 'POST', JSON.stringify({ doorId: '1000003', communityId: '1234', on: true }));
   if (!fv.ok || fv.favorites.length !== 1) throw new Error('self-check: 收藏写入失败');
-  var st1 = run('http://door.local/api/state', 'GET');
+  var st1 = run('http://' + HOST + '/api/state', 'GET');
   var hit = st1.doors.filter(function (d) { return d.id === '1000003'; })[0];
   if (!hit) throw new Error('self-check: 收藏的门不在列表里');
-  var off = run('http://door.local/api/fav', 'POST', JSON.stringify({ doorId: '1000003', communityId: '1234', on: false }));
+  var off = run('http://' + HOST + '/api/fav', 'POST', JSON.stringify({ doorId: '1000003', communityId: '1234', on: false }));
   if (off.favorites.length !== 0) throw new Error('self-check: 取消收藏失败');
   console.log('✔ self-check 2：收藏 / 取消收藏 / 状态回读 正常');
 })();

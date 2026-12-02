@@ -226,7 +226,7 @@ h1 { margin: .3rem 0 0; font-size: 2.3rem; line-height: 1; letter-spacing: -.04e
 <main id="app"></main>
 <script>/* 亲邻开门 · 极简版
  * 只有一个页面：门列表 + 一套按钮。多出来的东西全部砍掉。
- * 后端一律走本机虚拟域名 http://door.local/api/*，由 Loon 脚本在本地接管：
+ * 后端一律走本机虚拟域名 http://door.test/api/*，由 Loon 脚本在本地接管：
  *   GET  /api/state  → { session, doors, defaultDoorId }
  *   POST /api/open   → { doorId, communityId }
  *   POST /api/sms    → { mobile }

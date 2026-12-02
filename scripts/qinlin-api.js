@@ -2,7 +2,7 @@
  * 亲邻开门 · Loon 接口层
  * ------------------------------------------------------------------
  * 所有 HTTP 交互都在这里完成。核心规则只有两条：
- *   1. 开门请求绝不直接发给亲邻，而是先由前端 POST 到 http://door.local/api/open，
+ *   1. 开门请求绝不直接发给亲邻，而是先由前端 POST 到 http://door.test/api/open，
  *      再由这里按协议重新签名后发出 —— 页面永远看不到 sessionId。
  *   2. Loon 生成的内存响应必须带 no-store，并且 SW 只缓存壳、不碰 /api/。
  */
@@ -541,7 +541,7 @@ function serveStatic(req) {
     response: {
       status: 404,
       headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
-      body: 'Not Found. 请在 Safari 打开 http://door.local/ 并添加到主屏幕。'
+      body: 'Not Found. 请在 Safari 打开 http://door.test/ 并添加到主屏幕。'
     }
   });
 }
