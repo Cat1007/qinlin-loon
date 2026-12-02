@@ -1,6 +1,5 @@
-#!sha256=52a1c83ffb011282f9d97a4a0ae4b35e631e3e73c284ef2c77591c73d67cf2c6
-#!name=亲邻开门
-#!desc=本地托管一个开门页面，添加到主屏幕当独立 App
+#!name=亲邻开门(测试)
+#!desc=本地托管一个开门页面，添加到主屏幕当独立 App；开门请求在 Loon 内签名发出，页面看不到 sessionId。
 #!author=LO
 #!homepage=https://github.com/Cat1007/qinlin-loon
 #!icon=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/assets/icon-180.png
@@ -8,7 +7,7 @@
 #!tag=门禁, 社区, 工具
 #!system=iOS, iPadOS
 #!loon_version=3.5.1(983)
-#!date=2026-12-03 02:05:00
+#!date=2026-12-03 02:03:05
 
 [Argument]
 demo = switch,true,tag=演示模式,desc=只返回假门，不连接亲邻服务器
@@ -21,15 +20,20 @@ dns-server =
 
 [rule]
 
-[rewrite]
-^https?:\/\/door\.test\/ https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js tag=亲邻开门, requires-body=true, timeout=30
-
 [host]
 door.test = 127.0.0.1
 
+# 返回自定义 HTML 只能靠 http-request 脚本的 $done({response})。
+# [rewrite] 段只支持改 URL / 改 header / 302 / reject 系列，写 script-path 进去会被丢弃（整段变空，配置页不显示）。
 [script]
-cron "7 */6 * * *" script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, tag=亲邻开门, timeout=60
-network-changed script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, tag=亲邻开门, timeout=30
+http-request ^https?:\/\/door\.test\/ script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, requires-body=true, timeout=30, tag=亲邻开门
+
+# 顺手截官方 App 登录/续期时的新 sessionId（只读响应体，不改任何内容）
+http-response ^https?:\/\/mobileapi3\.qinlinkeji\.com\/api\/(app|open|user)\/ script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, requires-body=true, timeout=30, tag=亲邻开门 抓会话
+
+# 后台静默续期 + 换网补一次
+cron "7 */6 * * *" script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, timeout=60, tag=亲邻开门 后台续期
+network-changed script-path=https://raw.githubusercontent.com/Cat1007/qinlin-loon/main/scripts/qinlin-primitive.js, timeout=30, tag=亲邻开门 换网补一次
 
 [mitm]
-hostname = door.test
+hostname = mobileapi3.qinlinkeji.com
