@@ -126,7 +126,11 @@ var plugin = [
   '#!desc = 把官方 App 的开广告、等半天，换成桌面点一下的静默开门。网页界面由 Loon 本地托管（' + BASE + '/），可添加到 iOS 主屏幕当独立 App 用；开门请求在 Loon 内签名发出，页面看不到 sessionId。' + (aesKey && appSecret ? '' : '（当前为演示构建：只返回假门，不会碰真实门锁。）'),
   '#!author = LO',
   '#!homepage = https://github.com/Cat1007/qinlin-loon',
-  '#!date = ' + new Date().toISOString().slice(0, 10),
+  '#!date = ' + (function () {
+    var d = new Date();
+    var p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  })(),
   '#!tag = 门禁,社区,工具',
   '#!system = iOS,iPadOS,macOS',
   '#!loon_version = 3.5.1(983)',

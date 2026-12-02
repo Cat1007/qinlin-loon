@@ -2,7 +2,7 @@
 #!desc = 把官方 App 的开广告、等半天，换成桌面点一下的静默开门。网页界面由 Loon 本地托管（http://door.local/），可添加到 iOS 主屏幕当独立 App 用；开门请求在 Loon 内签名发出，页面看不到 sessionId。（当前为演示构建：只返回假门，不会碰真实门锁。）
 #!author = LO
 #!homepage = https://github.com/Cat1007/qinlin-loon
-#!date = 2026-12-02
+#!date = 2026-12-03
 #!tag = 门禁,社区,工具
 #!system = iOS,iPadOS,macOS
 #!loon_version = 3.5.1(983)
@@ -34,7 +34,7 @@ hostname = door.local, mobileapi3.qinlinkeji.com
 [Script:qinlin-primitive.js]
 /*
  * 亲邻开门 · 单文件引擎（build.js 生成，勿手改）
- * 生成时间：2026-12-02T17:40:13.203Z
+ * 生成时间：2026-12-02T17:40:20.305Z
  * 模式：partial（缺 AES/短信密钥，仅演示可用）
  */
 var module = { exports: {} };
