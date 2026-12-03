@@ -29,7 +29,7 @@ const html = read('src/index.template.html')
   .replace(/__ICON_URL__/g, () => icon)
   .replace('__STYLE__', () => read('src/app.css'))
   .replace('__APP__', () => read('src/app.js'));
-const manifest = JSON.stringify({ name: title, short_name: title.slice(0, 8), lang: 'zh-CN', start_url: '/', scope: '/', display: 'standalone', orientation: 'portrait', background_color: '#070F18', theme_color: '#070F18', icons: [{ src: icon, sizes: '180x180', type: 'image/png', purpose: 'any' }] }, null, 2);
+const manifest = JSON.stringify({ name: title, short_name: title.slice(0, 8), lang: 'zh-CN', start_url: '/', scope: '/', display: 'standalone', orientation: 'portrait', background_color: '#F2F2F7', theme_color: '#F2F2F7', icons: [{ src: icon, sizes: '180x180', type: 'image/png', purpose: 'any' }] }, null, 2);
 const routeDir = 'scripts/routes';
 fs.mkdirSync(path.join(ROOT, routeDir), { recursive: true });
 const define = {

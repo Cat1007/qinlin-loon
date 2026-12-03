@@ -2,15 +2,15 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="亲邻开门">
 <meta name="format-detection" content="telephone=no">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#F4F7FB" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#070F18" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101014" media="(prefers-color-scheme: dark)">
 <meta name="referrer" content="same-origin">
 <title>亲邻开门</title>
 <link rel="apple-touch-icon" sizes="180x180" href="__ICON_URL__">
@@ -19,7 +19,20 @@
 <style>__STYLE__</style>
 </head>
 <body>
-<main id="app"></main>
+<div id="app"><main id="screen" class="scroller"><div class="content" id="home"></div></main></div>
+<dialog id="login" aria-labelledby="login-title" aria-describedby="login-hint">
+  <form id="login-form" class="scroller" novalidate>
+    <div class="sheet-nav"><button type="button" class="link" id="back" hidden>上一步</button><button type="button" class="link" id="cancel">取消</button></div>
+    <h2 id="login-title">手机号登录</h2>
+    <p class="hint" id="login-hint"></p>
+    <label id="mobile-field">手机号<input name="mobile" type="tel" inputmode="numeric" autocomplete="tel-national" enterkeyhint="go" maxlength="11" placeholder="11 位手机号" aria-describedby="login-error"></label>
+    <label id="code-field" hidden>短信验证码<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="done" maxlength="8" placeholder="输入验证码" aria-describedby="login-error"></label>
+    <p id="login-error" class="error" role="alert"></p>
+    <button class="primary" id="submit" type="submit">获取验证码</button>
+  </form>
+</dialog>
+<div id="door-status" class="sr-only" role="status" aria-atomic="true"></div>
+<div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
 <script>__APP__</script>
 </body>
 </html>
