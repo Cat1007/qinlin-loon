@@ -279,11 +279,10 @@
     var name = firstString(d, ["doorControlName", "doorName", "name", "deviceName", "remarkName", "doorAlias", "alias", "remark"]) || "门 " + doorId;
     var usefor = firstString(d, ["doorControlUsefor", "useFor", "type"]);
     var group = firstString(d, ["_group"]) || fallbackGroup;
-    var type = "";
-    if (usefor === "01" || group === "gate") type = "gate";
-    else if (usefor === "02" || group === "building") type = "building";
-    else if (group === "custom") type = "custom";
-    else type = "other";
+    var type = "other";
+    if (usefor === "01") type = "gate";
+    else if (usefor === "04" || usefor === "02") type = "building";
+    else if (!usefor && (group === "gate" || group === "building" || group === "custom")) type = group;
     return {
       id: doorId,
       communityId: commId,
@@ -332,7 +331,6 @@
       var key = door.communityId + "/" + door.id;
       if (seen.has(key)) return;
       seen.add(key);
-      if (door.type === "other" && group === "common") door.type = "common";
       doors.push(door);
     }, doorGroups);
     return doors;
@@ -361,23 +359,32 @@
     return (isMock() ? "qinlin.demo." : "qinlin.smsAuth.") + key;
   }
   function read(key, fallback) {
+    var v;
     try {
-      var v = $persistentStore.read(storageKey(key));
-      return v === void 0 || v === null || v === "" ? fallback : v;
+      v = $persistentStore.read(storageKey(key));
     } catch (e) {
-      return fallback;
+      throw new Error("无法读取 Loon 持久存储，请重新加载。");
     }
+    return v === void 0 || v === null || v === "" ? fallback : v;
   }
   function write(key, value) {
     try {
-      $persistentStore.write(String(value), storageKey(key));
+      return $persistentStore.write(String(value), storageKey(key)) !== false;
     } catch (e) {
+      return false;
+    }
+  }
+  function writeVerified(key, value) {
+    try {
+      return write(key, value) && read(key, "") === value;
+    } catch (e) {
+      return false;
     }
   }
   function readJSON(key, fallback) {
+    var t = read(key, "");
+    if (!t) return fallback;
     try {
-      var t = read(key, "");
-      if (!t) return fallback;
       var v = JSON.parse(t);
       return v === null || v === void 0 ? fallback : v;
     } catch (e) {
@@ -405,12 +412,6 @@
     if (v && typeof v === "object") v = v.demo;
     var raw = String(v).trim().toLowerCase();
     return !(raw === "false" || /(^|[&,;\s])demo\s*=\s*false(?:$|[&,;\s])/.test(raw));
-  }
-  function favorites() {
-    var f = readJSON(K.fav, []);
-    return Array.isArray(f) ? f.filter(function(x) {
-      return x && x.id && x.communityId;
-    }) : [];
   }
   function commonHeaders(token) {
     var h = {
@@ -468,12 +469,12 @@
           var parsed = parseBody(text);
           var code = parsed && parsed.code !== void 0 ? parsed.code : -3;
           var status = resp && Number(resp.status);
-          var ok = code === 0;
+          if (typeof code === "string" && /^\d+$/.test(code)) code = Number(code);
+          if (status === 401) code = 401;
+          var ok = code === 0 && (!status || status >= 200 && status < 300);
           if (opt.listQuery) {
-            if (typeof code === "string" && /^\d+$/.test(code)) code = Number(code);
             ok = !!parsed && parsed.success !== false && (parsed.success === true || code === 0 || code >= 200 && code < 300);
             if (code >= 400 || status && (status < 200 || status >= 300)) ok = false;
-            if (status === 401) code = 401;
           }
           resolve({
             code,
@@ -525,7 +526,7 @@
       });
     }).then(function(res) {
       if (res.fail === "NO_SESSION" || getSession() !== sid) {
-        if (getSession() === sid) logout();
+        if (getSession() === sid) logout(true);
         return { ok: false, code: "NO_SESSION", msg: "会话失效，请重新绑定", doors: [] };
       }
       if (res.fail) {
@@ -538,9 +539,6 @@
       if (!res.msg) {
         var alive = new Set(res.doors.map(function(d) {
           return d.communityId + "/" + d.id;
-        }));
-        writeJSON(K.fav, favorites().filter(function(x) {
-          return alive.has(x.communityId + "/" + x.id);
         }));
         var oldDef = readJSON(K.def, null), first = res.doors[0];
         if (!oldDef || !alive.has(oldDef.communityId + "/" + oldDef.id)) {
@@ -559,10 +557,13 @@
       return { ok: r.ok, code: r.code, msg: r.msg };
     });
   }
-  function logout() {
-    Object.keys(K).forEach(function(k) {
-      write(K[k], "");
+  function logout(expired) {
+    if (!writeVerified(K.session, "")) return { ok: false, msg: "无法清除本地登录状态" };
+    [K.keep, K.born, K.doors, K.doorsAt, K.def, K.hist, K.nick, "profile"].forEach(function(key) {
+      write(key, "");
     });
+    if (!isMock()) write(K.fav, "");
+    write("sessionExpired", expired === true ? "401" : "");
     return { ok: true };
   }
   function cronHandler() {
@@ -578,7 +579,7 @@
       var bad = rs.some(function(r) {
         return r && r.code === "NO_SESSION";
       });
-      if (bad && getSession() === sid) logout();
+      if (bad && getSession() === sid) logout(true);
       $done();
     }, function() {
       $done();

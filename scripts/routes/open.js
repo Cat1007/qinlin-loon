@@ -282,23 +282,32 @@
     return (isMock() ? "qinlin.demo." : "qinlin.smsAuth.") + key;
   }
   function read(key, fallback) {
+    var v;
     try {
-      var v = $persistentStore.read(storageKey(key));
-      return v === void 0 || v === null || v === "" ? fallback : v;
+      v = $persistentStore.read(storageKey(key));
     } catch (e) {
-      return fallback;
+      throw new Error("无法读取 Loon 持久存储，请重新加载。");
     }
+    return v === void 0 || v === null || v === "" ? fallback : v;
   }
   function write(key, value) {
     try {
-      $persistentStore.write(String(value), storageKey(key));
+      return $persistentStore.write(String(value), storageKey(key)) !== false;
     } catch (e) {
+      return false;
+    }
+  }
+  function writeVerified(key, value) {
+    try {
+      return write(key, value) && read(key, "") === value;
+    } catch (e) {
+      return false;
     }
   }
   function readJSON(key, fallback) {
+    var t = read(key, "");
+    if (!t) return fallback;
     try {
-      var t = read(key, "");
-      if (!t) return fallback;
       var v = JSON.parse(t);
       return v === null || v === void 0 ? fallback : v;
     } catch (e) {
@@ -391,12 +400,12 @@
           var parsed = parseBody(text);
           var code = parsed && parsed.code !== void 0 ? parsed.code : -3;
           var status = resp && Number(resp.status);
-          var ok = code === 0;
+          if (typeof code === "string" && /^\d+$/.test(code)) code = Number(code);
+          if (status === 401) code = 401;
+          var ok = code === 0 && (!status || status >= 200 && status < 300);
           if (opt.listQuery) {
-            if (typeof code === "string" && /^\d+$/.test(code)) code = Number(code);
             ok = !!parsed && parsed.success !== false && (parsed.success === true || code === 0 || code >= 200 && code < 300);
             if (code >= 400 || status && (status < 200 || status >= 300)) ok = false;
-            if (status === 401) code = 401;
           }
           resolve({
             code,
@@ -443,10 +452,13 @@
     if (h.length > 40) h = h.slice(-40);
     writeJSON(K.hist, h);
   }
-  function logout() {
-    Object.keys(K).forEach(function(k) {
-      write(K[k], "");
+  function logout(expired) {
+    if (!writeVerified(K.session, "")) return { ok: false, msg: "无法清除本地登录状态" };
+    [K.keep, K.born, K.doors, K.doorsAt, K.def, K.hist, K.nick, "profile"].forEach(function(key) {
+      write(key, "");
     });
+    if (!isMock()) write(K.fav, "");
+    write("sessionExpired", expired === true ? "401" : "");
     return { ok: true };
   }
 
@@ -531,7 +543,7 @@
     return openDoor(sid, hit.id, hit.communityId).then(function(r) {
       if (sid === getSession()) {
         pushHistory({ t: Date.now(), door: label, ok: !!r.ok, note: r.ok ? "成功" : r.code === 401 ? "会话过期" : r.msg });
-        if (r.code === 401) logout();
+        if (r.code === 401) logout(true);
       }
       return {
         ok: !!r.ok,

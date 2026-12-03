@@ -240,17 +240,18 @@
     return (isMock() ? "qinlin.demo." : "qinlin.smsAuth.") + key;
   }
   function read(key, fallback) {
+    var v;
     try {
-      var v = $persistentStore.read(storageKey(key));
-      return v === void 0 || v === null || v === "" ? fallback : v;
+      v = $persistentStore.read(storageKey(key));
     } catch (e) {
-      return fallback;
+      throw new Error("无法读取 Loon 持久存储，请重新加载。");
     }
+    return v === void 0 || v === null || v === "" ? fallback : v;
   }
   function readJSON(key, fallback) {
+    var t = read(key, "");
+    if (!t) return fallback;
     try {
-      var t = read(key, "");
-      if (!t) return fallback;
       var v = JSON.parse(t);
       return v === null || v === void 0 ? fallback : v;
     } catch (e) {
@@ -273,11 +274,25 @@
     var raw = String(v).trim().toLowerCase();
     return !(raw === "false" || /(^|[&,;\s])demo\s*=\s*false(?:$|[&,;\s])/.test(raw));
   }
-  function favorites() {
-    var f = readJSON(K.fav, []);
+  function favoriteKey(sid) {
+    if (isMock()) return K.fav;
+    if (!sid) return "";
+    var profile = read("profile", "");
+    return profile ? "favs." + profile : K.fav;
+  }
+  function favorites(key) {
+    var f = key ? readJSON(key, []) : [];
     return Array.isArray(f) ? f.filter(function(x) {
       return x && x.id && x.communityId;
     }) : [];
+  }
+  function visibleFavorites(prefs, doors) {
+    var allowed = new Set(doors.map(function(d) {
+      return d.communityId + "/" + d.id;
+    }));
+    return prefs.filter(function(d) {
+      return allowed.has(d.communityId + "/" + d.id);
+    });
   }
   function mockDoors() {
     return [
@@ -318,7 +333,8 @@
       doorsFetchedAt: Number(read(K.doorsAt, "0")) || 0,
       defaultDoorId: def ? def.id : "",
       defaultCommunityId: def ? def.communityId : "",
-      favorites: favorites(),
+      sessionExpired: !sid && read("sessionExpired", "") === "401",
+      favorites: visibleFavorites(favorites(favoriteKey(sid)), doors),
       history: readJSON(K.hist, []).slice(-30)
     };
   }

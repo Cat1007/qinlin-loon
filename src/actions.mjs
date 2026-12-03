@@ -77,7 +77,7 @@ export function open(body) {
   return openDoor(sid, hit.id, hit.communityId).then(function (r) {
     if (sid === getSession()) {
       pushHistory({ t: Date.now(), door: label, ok: !!r.ok, note: r.ok ? '成功' : (r.code === 401 ? '会话过期' : r.msg) });
-      if (r.code === 401) logout();
+      if (r.code === 401) logout(true);
     }
     return {
       ok: !!r.ok, code: r.code === 401 ? 'NO_SESSION' : r.code,
@@ -94,7 +94,7 @@ export function sms(body) {
 export function login(body) {
   if (isMock()) {
     if (String(body.code) !== '123456') return { ok: false, msg: '演示模式验证码是 123456' };
-    saveSession('demo');
+    if (!saveSession('demo')) return { ok: false, msg: '无法保存登录状态，请检查 Loon 持久存储。' };
     return { ok: true, msg: '演示登录成功' };
   }
   return loginWithSms(body.mobile, body.code); // 页面在绑定成功后单独请求 /api/sync。

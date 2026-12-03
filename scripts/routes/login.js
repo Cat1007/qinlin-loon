@@ -407,10 +407,27 @@
   function storageKey(key) {
     return (isMock() ? "qinlin.demo." : "qinlin.smsAuth.") + key;
   }
+  function read(key, fallback) {
+    var v;
+    try {
+      v = $persistentStore.read(storageKey(key));
+    } catch (e) {
+      throw new Error("无法读取 Loon 持久存储，请重新加载。");
+    }
+    return v === void 0 || v === null || v === "" ? fallback : v;
+  }
   function write(key, value) {
     try {
-      $persistentStore.write(String(value), storageKey(key));
+      return $persistentStore.write(String(value), storageKey(key)) !== false;
     } catch (e) {
+      return false;
+    }
+  }
+  function writeVerified(key, value) {
+    try {
+      return write(key, value) && read(key, "") === value;
+    } catch (e) {
+      return false;
     }
   }
   function isMock() {
@@ -437,12 +454,13 @@
     if (token) h.sessionId = token;
     return h;
   }
-  function saveSession(sid, nickname) {
-    logout();
-    write(K.session, normalizeSession(sid));
+  function saveSession(sid, nickname, mobile) {
+    if (!logout().ok) return false;
+    if (!isMock() && (!mobile || !writeVerified("profile", md5hex("qinlin.favs:" + mobile)))) return false;
     write(K.keep, String(Date.now()));
     write(K.born, String(Date.now()));
     if (nickname) write(K.nick, String(nickname));
+    return writeVerified(K.session, normalizeSession(sid));
   }
   function loginWithSms(mobile, code) {
     mobile = String(mobile || "").trim();
@@ -474,7 +492,9 @@
           var parsed = parseBody(text) || {};
           var sid = parsed.code === 0 ? readSession(parsed.data) : "";
           if (sid) {
-            saveSession(sid, parsed.data && (parsed.data.nickName || parsed.data.nickname));
+            if (!saveSession(sid, parsed.data.nickName || parsed.data.nickname, mobile)) {
+              return resolve({ ok: false, msg: "无法保存登录状态，请检查 Loon 持久存储。" });
+            }
             return resolve({ ok: true, msg: "绑定成功" });
           }
           resolve({
@@ -489,10 +509,13 @@
       }
     });
   }
-  function logout() {
-    Object.keys(K).forEach(function(k) {
-      write(K[k], "");
+  function logout(expired) {
+    if (!writeVerified(K.session, "")) return { ok: false, msg: "无法清除本地登录状态" };
+    [K.keep, K.born, K.doors, K.doorsAt, K.def, K.hist, K.nick, "profile"].forEach(function(key) {
+      write(key, "");
     });
+    if (!isMock()) write(K.fav, "");
+    write("sessionExpired", expired === true ? "401" : "");
     return { ok: true };
   }
 
@@ -564,7 +587,7 @@
   function login(body) {
     if (isMock()) {
       if (String(body.code) !== "123456") return { ok: false, msg: "演示模式验证码是 123456" };
-      saveSession("demo");
+      if (!saveSession("demo")) return { ok: false, msg: "无法保存登录状态，请检查 Loon 持久存储。" };
       return { ok: true, msg: "演示登录成功" };
     }
     return loginWithSms(body.mobile, body.code);

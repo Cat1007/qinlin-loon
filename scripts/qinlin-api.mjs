@@ -33,20 +33,24 @@ function clip(v) {
 function storageKey(key) { return (isMock() ? 'qinlin.demo.' : 'qinlin.smsAuth.') + key; }
 
 function read(key, fallback) {
-  try {
-    var v = $persistentStore.read(storageKey(key));
-    return v === undefined || v === null || v === '' ? fallback : v;
-  } catch (e) { return fallback; }
+  var v;
+  try { v = $persistentStore.read(storageKey(key)); }
+  catch (e) { throw new Error('无法读取 Loon 持久存储，请重新加载。'); }
+  return v === undefined || v === null || v === '' ? fallback : v;
 }
 
 function write(key, value) {
-  try { $persistentStore.write(String(value), storageKey(key)); } catch (e) {}
+  try { return $persistentStore.write(String(value), storageKey(key)) !== false; } catch (e) { return false; }
+}
+
+function writeVerified(key, value) {
+  try { return write(key, value) && read(key, '') === value; } catch (e) { return false; }
 }
 
 function readJSON(key, fallback) {
+  var t = read(key, '');
+  if (!t) return fallback;
   try {
-    var t = read(key, '');
-    if (!t) return fallback;
     var v = JSON.parse(t);
     return v === null || v === undefined ? fallback : v;
   } catch (e) { return fallback; }
@@ -71,23 +75,43 @@ function isMock() {
 }
 
 /* 收藏的门：[{id, communityId}]，存在 Loon 持久存储，最多 12 个 */
-function favorites() {
-  var f = readJSON(K.fav, []);
+function favoriteKey(sid) {
+  if (isMock()) return K.fav;
+  if (!sid) return '';
+  var profile = read('profile', '');
+  return profile ? 'favs.' + profile : K.fav;
+}
+
+function favorites(key) {
+  var f = key ? readJSON(key, []) : [];
   return Array.isArray(f) ? f.filter(function (x) { return x && x.id && x.communityId; }) : [];
 }
 
+function visibleFavorites(prefs, doors) {
+  var allowed = new Set(doors.map(function (d) { return d.communityId + '/' + d.id; }));
+  return prefs.filter(function (d) { return allowed.has(d.communityId + '/' + d.id); });
+}
+
 function toggleFavorite(doorId, communityId, on) {
-  var f = favorites();
+  var sid = getSession(), prefKey = favoriteKey(sid);
+  if (!prefKey) return { ok: false, code: 'NO_SESSION', msg: '请先登录' };
+  var doors = cachedDoors(sid);
+  if (on && !doors.some(function (d) { return d.id === doorId && d.communityId === communityId; })) return { ok: false, msg: '不在当前门列表，请重新同步' };
+  var f = favorites(prefKey);
   var key = communityId + '/' + doorId;
   var idx = f.map(function (x) { return x.communityId + '/' + x.id; }).indexOf(key);
   if (on && idx < 0) {
-    if (f.length >= 12) return { ok: false, msg: '收藏上限 12 个' };
+    if (f.length >= 12) {
+      var visible = visibleFavorites(f, doors);
+      if (visible.length >= 12) return { ok: false, msg: '收藏上限 12 个' };
+      f.splice(f.findIndex(function (item) { return visible.indexOf(item) < 0; }), 1);
+    }
     f.push({ id: String(doorId), communityId: String(communityId) });
   } else if (!on && idx >= 0) {
     f.splice(idx, 1);
   }
-  writeJSON(K.fav, f);
-  return { ok: true, favorites: f };
+  if (!writeVerified(prefKey, JSON.stringify(f))) return { ok: false, msg: '收藏未保存，请检查 Loon 持久存储。' };
+  return { ok: true, favorites: visibleFavorites(f, doors) };
 }
 
 function mockDoors() {
@@ -173,12 +197,12 @@ function signedPost(path, biz, opt) {
         var parsed = core.parseBody(text);
         var code = parsed && parsed.code !== undefined ? parsed.code : -3;
         var status = resp && Number(resp.status);
-        var ok = code === 0;
+        if (typeof code === 'string' && /^\d+$/.test(code)) code = Number(code);
+        if (status === 401) code = 401;
+        var ok = code === 0 && (!status || (status >= 200 && status < 300));
         if (opt.listQuery) {
-          if (typeof code === 'string' && /^\d+$/.test(code)) code = Number(code);
           ok = !!parsed && parsed.success !== false && (parsed.success === true || code === 0 || (code >= 200 && code < 300));
           if (code >= 400 || (status && (status < 200 || status >= 300))) ok = false;
-          if (status === 401) code = 401;
         }
         resolve({
           code: code,
@@ -196,13 +220,13 @@ function signedPost(path, biz, opt) {
   });
 }
 
-function saveSession(sid, nickname) {
-  // 即使同一用户重新登录，也要以这次授权重新查询，不能复用前一次的门列表。
-  logout();
-  write(K.session, core.normalizeSession(sid));
+function saveSession(sid, nickname, mobile) {
+  if (!logout().ok) return false;
+  if (!isMock() && (!mobile || !writeVerified('profile', core.md5hex('qinlin.favs:' + mobile)))) return false;
   write(K.keep, String(Date.now()));
   write(K.born, String(Date.now()));
   if (nickname) write(K.nick, String(nickname));
+  return writeVerified(K.session, core.normalizeSession(sid));
 }
 
 function cachedDoors(sid) {
@@ -263,7 +287,7 @@ function fetchDoors() {
     })
     .then(function (res) {
       if (res.fail === 'NO_SESSION' || getSession() !== sid) {
-        if (getSession() === sid) logout();
+        if (getSession() === sid) logout(true);
         return { ok: false, code: 'NO_SESSION', msg: '会话失效，请重新绑定', doors: [] };
       }
       if (res.fail) {
@@ -275,7 +299,6 @@ function fetchDoors() {
       write(K.doorsAt, String(Date.now()));
       if (!res.msg) {
         var alive = new Set(res.doors.map(function (d) { return d.communityId + '/' + d.id; }));
-        writeJSON(K.fav, favorites().filter(function (x) { return alive.has(x.communityId + '/' + x.id); }));
         var oldDef = readJSON(K.def, null), first = res.doors[0];
         if (!oldDef || !alive.has(oldDef.communityId + '/' + oldDef.id)) {
           writeJSON(K.def, first ? { id: first.id, communityId: first.communityId } : null);
@@ -351,7 +374,9 @@ function loginWithSms(mobile, code) {
         var parsed = core.parseBody(text) || {};
         var sid = parsed.code === 0 ? core.readSession(parsed.data) : '';
         if (sid) {
-          saveSession(sid, parsed.data && (parsed.data.nickName || parsed.data.nickname));
+          if (!saveSession(sid, parsed.data.nickName || parsed.data.nickname, mobile)) {
+            return resolve({ ok: false, msg: '无法保存登录状态，请检查 Loon 持久存储。' });
+          }
           return resolve({ ok: true, msg: '绑定成功' });
         }
         resolve({
@@ -392,7 +417,8 @@ function state() {
     doorsFetchedAt: Number(read(K.doorsAt, '0')) || 0,
     defaultDoorId: def ? def.id : '',
     defaultCommunityId: def ? def.communityId : '',
-    favorites: favorites(),
+    sessionExpired: !sid && read('sessionExpired', '') === '401',
+    favorites: visibleFavorites(favorites(favoriteKey(sid)), doors),
     history: readJSON(K.hist, []).slice(-30)
   };
 }
@@ -411,8 +437,12 @@ function setDefault(doorId, communityId) {
   return { ok: true, door: hit ? hit.name : doorId };
 }
 
-function logout() {
-  Object.keys(K).forEach(function (k) { write(K[k], ''); });
+function logout(expired) {
+  if (!writeVerified(K.session, '')) return { ok: false, msg: '无法清除本地登录状态' };
+  [K.keep, K.born, K.doors, K.doorsAt, K.def, K.hist, K.nick, 'profile'].forEach(function (key) { write(key, ''); });
+  // 升级前的收藏没有账号归属，不能把它迁给下一位登录者。
+  if (!isMock()) write(K.fav, '');
+  write('sessionExpired', expired === true ? '401' : '');
   return { ok: true };
 }
 
@@ -435,7 +465,7 @@ function cronHandler() {
   if (!jobs.length) return $done();
   return Promise.all(jobs).then(function (rs) {
     var bad = rs.some(function (r) { return r && r.code === 'NO_SESSION'; });
-    if (bad && getSession() === sid) logout();
+    if (bad && getSession() === sid) logout(true);
     $done();
   }, function () { $done(); });
 }

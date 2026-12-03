@@ -358,11 +358,10 @@ function normDoor(d, fallbackGroup, scopedId) {
   var name = firstString(d, ['doorControlName', 'doorName', 'name', 'deviceName', 'remarkName', 'doorAlias', 'alias', 'remark']) || ('门 ' + doorId);
   var usefor = firstString(d, ['doorControlUsefor', 'useFor', 'type']);
   var group = firstString(d, ['_group']) || fallbackGroup;
-  var type = '';
-  if (usefor === '01' || group === 'gate') type = 'gate';
-  else if (usefor === '02' || group === 'building') type = 'building';
-  else if (group === 'custom') type = 'custom';
-  else type = 'other';
+  var type = 'other';
+  if (usefor === '01') type = 'gate';
+  else if (usefor === '04' || usefor === '02') type = 'building';
+  else if (!usefor && (group === 'gate' || group === 'building' || group === 'custom')) type = group;
   return {
     id: doorId,
     communityId: commId,
@@ -410,14 +409,13 @@ function normalizeDoors(data, communityId) {
     var key = door.communityId + '/' + door.id;
     if (seen.has(key)) return;
     seen.add(key);
-    if (door.type === 'other' && group === 'common') door.type = 'common';
     doors.push(door);
   }, doorGroups);
   return doors;
 }
 
 function typeLabel(t) {
-  return t === 'gate' ? '小区大门' : t === 'building' ? '单元门' : t === 'custom' ? '自定义' : t === 'common' ? '常用' : '门禁';
+  return t === 'gate' ? '小区大门' : t === 'building' ? '单元门或楼栋门' : t === 'custom' ? '自定义门' : '其他';
 }
 
 function maskMobile(m) {

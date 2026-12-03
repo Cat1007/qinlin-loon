@@ -167,7 +167,7 @@ h1 { font-size: 2.12rem; line-height: 1.15; letter-spacing: -.05em; }
   var doorFeedback = new Map();
   var syncStatus = '', syncNote = '', syncVersion = 0, accountVersion = 0;
   var codeStep = false, submitting = false, opener = '', toastTimer, lastHome = '';
-  var types = { gate: '小区大门', building: '单元门', custom: '自定义门', common: '常用门' };
+  var types = { gate: '小区大门', building: '单元门或楼栋门', custom: '自定义门', other: '其他' };
 
   function esc(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
@@ -201,7 +201,7 @@ h1 { font-size: 2.12rem; line-height: 1.15; letter-spacing: -.05em; }
   function door(d, fav) {
     var type = Object.prototype.hasOwnProperty.call(types, d.type) ? d.type : 'other';
     var attrs = ' data-key="' + esc(keyOf(d)) + '"';
-    var meta = [d.community, d.sub || types[type] || '门禁'].filter(Boolean).join(' · ');
+    var meta = [types[type], d.community, d.sub].filter(Boolean).join(' · ');
     return '<div class="' + (fav ? 'tile' : 'row') + '" data-phase="idle"><button class="open" data-action="open"' + attrs + ' aria-label="开门：' + esc(d.name) + '" aria-disabled="false">' +
       '<span class="door-icon ' + type + '" aria-hidden="true">' + icon(type === 'other' ? 'key' : type) + '<span class="spin"></span><span class="check"></span></span>' +
       '<span class="door-copy"><span class="name">' + esc(d.name) + '</span><span class="meta">' + esc(meta) + '</span></span>' +
@@ -226,7 +226,10 @@ h1 { font-size: 2.12rem; line-height: 1.15; letter-spacing: -.05em; }
     if (loading && !state) return html + '<p class="loading" role="status"><span class="spin"></span>正在读取门禁…</p>';
     if (!state) return html + empty('无法读取门禁', loadError, button('retry', '重新加载', 'primary'));
     var list = state.doors || [], pending = syncStatus === 'pending', failed = syncStatus === 'failed';
-    if (!state.session) return html + empty(syncStatus === 'expired' ? '需要重新登录' : '连接你的门禁', syncNote || '使用亲邻账号绑定的手机号验证，登录信息只保存在本机 Loon。', button('bind', '用手机号登录', 'primary'));
+    if (!state.session) {
+      var rejected = state.sessionExpired || syncStatus === 'expired';
+      return html + empty(rejected ? '需要重新登录' : '连接你的门禁', state.sessionExpired ? '亲邻服务已拒绝上次登录（401），请重新验证手机号。' : syncNote || '使用亲邻账号绑定的手机号验证，登录信息只保存在本机 Loon。', button('bind', '用手机号登录', 'primary'));
+    }
     var syncLabel = pending ? '正在同步…' : failed || syncNote ? '重试同步' : '同步门禁';
     if (!list.length) {
       var synced = syncStatus === 'done' || state.doorsFetchedAt;

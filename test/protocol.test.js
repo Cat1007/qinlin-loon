@@ -89,7 +89,22 @@ async function test() {
   assert.deepStrictEqual(doors.map(function (d) { return d.id; }), ['11', '12', '21', '31']);
   assert.strictEqual(doors[0].type, 'gate');
   assert.strictEqual(doors[2].type, 'building');
-  assert.strictEqual(doors[3].type, 'custom');
+  assert.strictEqual(doors[3].type, 'other');
+
+  var scopedDoors = core.normalizeDoors({
+    commonlyUsedDoor: { doorControlId: 1, doorControlUsefor: '03' },
+    userDoorDTOS: [
+      { doorControlId: 1, doorControlUsefor: '03' },
+      { doorControlId: 2, doorControlUsefor: '01' },
+      { doorControlId: 3, doorControlUsefor: '04' },
+      { doorControlId: 4 }
+    ],
+    gateDoorList: [{ doorControlId: 5, doorControlUsefor: '04' }, { doorControlId: 6, doorControlUsefor: '99' }]
+  }, '99');
+  assert.deepStrictEqual(scopedDoors.map(d => [d.id, core.typeLabel(d.type)]), [
+    ['1', '其他'], ['2', '小区大门'], ['3', '单元门或楼栋门'], ['4', '其他'],
+    ['5', '单元门或楼栋门'], ['6', '其他']
+  ], '用途码决定类别，常用来源不改变类型，未知用途也保留');
 
   /* 7. 只读取成功登录响应的结构化会话字段。 */
   assert.strictEqual(core.readSession({ sessionId: 'test-token' }), 'app:test-token');

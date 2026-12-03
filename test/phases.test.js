@@ -359,8 +359,50 @@ async function liveFlow(plugin, demoBuild) {
   assert.equal(denied.ok, false, '旧缓存条目不授予新会话开门权限');
   assert.equal(denied.code, 'NO_DOOR');
   await liveSync(plugin, options);
+
+  const communitiesPath = 'https://mobileapi3.qinlinkeji.com/api/app/user/v2/communityInfo';
+  const listPath = 'https://mobileapi3.qinlinkeji.com/api/app/user/v2/queryUserDoorByCacheNew';
+  const pair = { doorId: '81', communityId: '71' }, favorite = [{ id: '81', communityId: '71' }];
+  const sync = rows => invoke('sync', {}, {
+    [communitiesPath]: { code: 0, data: [{ communityId: 71 }] }, [listPath]: { code: 0, data: rows }
+  });
+  const populate = () => sync([{ doorControlId: 81 }]);
+  const signIn = async (phone, token) => assert.equal((await invoke('login', { ...loginBody, mobile: phone }, {
+    [loginPath]: { code: 0, data: { sessionId: token } }
+  })).data.ok, true);
+  await populate();
+  assert.equal((await invoke('fav', { ...pair, on: true })).data.ok, true);
+  assert.deepEqual((await state()).favorites, favorite);
+  await sync([]);
+  assert.deepEqual((await state()).favorites, []);
+  await populate();
+  assert.deepEqual((await state()).favorites, favorite, '恢复授权后星标恢复');
+  await invoke('sync', {}, { [communitiesPath]: { code: 503 } });
+  assert.equal((await state()).session, 'bound', '临时同步失败不退出');
+  options.store['qinlin.smsAuth.doorsAt'] = '0';
+  await run(plugin.background[0], { ...options, upstream: { [communitiesPath]: { code: 401 } } });
+  const signedOut = await state();
+  assert.equal(signedOut.session, '');
+  assert.equal(signedOut.sessionExpired, true, '重新打开时可区分上游 401 和无本地记录');
+  assert.deepEqual(signedOut.favorites, []);
+  await signIn('13900000000', 'app:account-B');
+  await populate();
+  assert.deepEqual((await state()).favorites, [], '其他账号即便有同一扇门也不能读取收藏');
+  await signIn(mobile, 'app:new-session-A');
+  assert.deepEqual((await state()).doors, [], '重新验证前不能复用旧门列表');
+  await populate();
+  assert.deepEqual((await state()).favorites, favorite, '同账号换 token 后仍能恢复收藏');
+  const broken = { ...options, store: new Proxy(options.store, { get() { throw Error('read failed'); } }) };
+  const unreadable = (await api(plugin, 'state', undefined, broken)).data;
+  assert.equal(unreadable.ok, false);
+  assert.equal(unreadable.session, undefined, '读取异常不能伪装成未登录');
+  assert.deepEqual((await state()).favorites, favorite);
+  const readOnly = { ...options, store: new Proxy(options.store, { set() { throw Error('write failed'); } }) };
+  assert.equal((await api(plugin, 'fav', { ...pair, on: false }, readOnly)).data.ok, false);
+  assert.equal((await api(plugin, 'login', loginBody, { ...readOnly, upstream: { [loginPath]: { code: 0, data: { sessionId: fakeSession } } }, ...(demoBuild ? { code: fixtureBundle('login') } : {}) })).data.ok, false);
   assert.equal((await api(plugin, 'logout', {}, options)).data.ok, true);
   assert.equal((await state()).session, '');
+  assert.equal((await state()).sessionExpired, false);
 }
 
 (async () => {

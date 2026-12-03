@@ -27,10 +27,27 @@
   function storageKey(key) {
     return (isMock() ? "qinlin.demo." : "qinlin.smsAuth.") + key;
   }
+  function read(key, fallback) {
+    var v;
+    try {
+      v = $persistentStore.read(storageKey(key));
+    } catch (e) {
+      throw new Error("无法读取 Loon 持久存储，请重新加载。");
+    }
+    return v === void 0 || v === null || v === "" ? fallback : v;
+  }
   function write(key, value) {
     try {
-      $persistentStore.write(String(value), storageKey(key));
+      return $persistentStore.write(String(value), storageKey(key)) !== false;
     } catch (e) {
+      return false;
+    }
+  }
+  function writeVerified(key, value) {
+    try {
+      return write(key, value) && read(key, "") === value;
+    } catch (e) {
+      return false;
     }
   }
   function isMock() {
@@ -46,10 +63,13 @@
     var raw = String(v).trim().toLowerCase();
     return !(raw === "false" || /(^|[&,;\s])demo\s*=\s*false(?:$|[&,;\s])/.test(raw));
   }
-  function logout() {
-    Object.keys(K).forEach(function(k) {
-      write(K[k], "");
+  function logout(expired) {
+    if (!writeVerified(K.session, "")) return { ok: false, msg: "无法清除本地登录状态" };
+    [K.keep, K.born, K.doors, K.doorsAt, K.def, K.hist, K.nick, "profile"].forEach(function(key) {
+      write(key, "");
     });
+    if (!isMock()) write(K.fav, "");
+    write("sessionExpired", expired === true ? "401" : "");
     return { ok: true };
   }
 

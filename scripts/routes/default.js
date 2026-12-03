@@ -240,23 +240,25 @@
     return (isMock() ? "qinlin.demo." : "qinlin.smsAuth.") + key;
   }
   function read(key, fallback) {
+    var v;
     try {
-      var v = $persistentStore.read(storageKey(key));
-      return v === void 0 || v === null || v === "" ? fallback : v;
+      v = $persistentStore.read(storageKey(key));
     } catch (e) {
-      return fallback;
+      throw new Error("无法读取 Loon 持久存储，请重新加载。");
     }
+    return v === void 0 || v === null || v === "" ? fallback : v;
   }
   function write(key, value) {
     try {
-      $persistentStore.write(String(value), storageKey(key));
+      return $persistentStore.write(String(value), storageKey(key)) !== false;
     } catch (e) {
+      return false;
     }
   }
   function readJSON(key, fallback) {
+    var t = read(key, "");
+    if (!t) return fallback;
     try {
-      var t = read(key, "");
-      if (!t) return fallback;
       var v = JSON.parse(t);
       return v === null || v === void 0 ? fallback : v;
     } catch (e) {
