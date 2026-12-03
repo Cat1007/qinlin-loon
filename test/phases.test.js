@@ -1,136 +1,286 @@
-/*
- * 三时机分派测试：同一份脚本，在 request / response / cron 三种全局环境下
- * 必须做出正确动作。Loon 的三条 [Script] 条目都指向这一个文件，这是最容易踩坑的地方。
- *
- *   node test/phases.test.js
- */
-var assert = require('assert');
-var fs = require('fs');
-var path = require('path');
-var vm = require('vm');
-var crypto = require('crypto');
+/* 直接跑两个发布插件实际引用的脚本。每次触发都新建 VM，只共享 Loon 存储；HTTP 只用假回包。 */
+'use strict';
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 
-var CODE = fs.readFileSync(path.join(__dirname, '..', '.qinlin-primitive.debug.js'), 'utf8');
+const root = path.join(__dirname, '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const base = 'http://door.test';
+const actions = ['state', 'fav', 'default', 'open', 'sync', 'sms', 'login', 'logout'];
+const icons = ['/apple-touch-icon.png', '/icon-180.png', '/favicon.ico'];
+const mobile = '13800000000';
+const fakeSession = 'app:0123456789abcdef0123456789abcdef';
+const configFile = path.resolve(root, process.env.QINLIN_TEST_CONFIG || 'config.local.example.json');
+const releaseConfig = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+const testConfig = { appId: 'test-client', appSecret: 'only-for-vm', aesKey: '000102030405060708090a0b0c0d0e0f' };
 
-function run(extra) {
-  var cache = {};
-  var ctx = {
-    $persistentStore: { read: function (k) { return cache[k]; }, write: function (v, k) { cache[k] = v; return true; } },
-    console: { log: function () {} },
-    setTimeout: setTimeout,
-    clearTimeout: clearTimeout,
-    $loon: 'iPhone15,2 18.0 3.5.1(1010)',
-    $argument: 'demo=true',
-    $httpClient: { post: function (o, cb) { ctx.__http = (ctx.__http || []).concat([o.url]); cb({ error: 'test' }, null, ''); } },
-    $done: function (r) { ctx.__done = r; }
+function loadPlugin(file) {
+  const text = read('plugin/' + file);
+  const sections = Object.create(null);
+  let section;
+  for (const line of text.split(/\r?\n/).map(s => s.trim())) {
+    if (!line || line.startsWith('#')) continue;
+    if (/^\[.*\]$/.test(line)) section = sections[line.slice(1, -1)] = [];
+    else section.push(line);
+  }
+  for (const name of ['Argument', 'General', 'rule', 'host', 'script']) assert.ok(sections[name], `${file}: 缺少 [${name}]`);
+  assert.ok(!Object.keys(sections).some(s => s.toLowerCase() === 'mitm'), `${file}: 本人短信登录不需要 MITM`);
+  assert.ok(!(sections.rewrite || []).some(s => s.includes('script-path')), '[rewrite] 不能挂脚本');
+  assert.doesNotMatch(text, /\[Script:|^DOMAIN,[^\n]*,REJECT/im);
+  assert.ok(sections.rule.includes('DOMAIN,door.test,DIRECT'));
+  assert.ok(sections.host.includes('door.test = 127.0.0.1'));
+  const demo = sections.Argument.join('\n').match(/^demo\s*=\s*switch,(true|false),/m);
+  assert.ok(demo, '插件必须声明演示开关');
+  if (file === 'qinlin-test.lpx') assert.equal(demo[1], 'true');
+
+  const rules = sections.script.map(line => {
+    const type = line.split(/\s+/)[0];
+    assert.ok(['http-request', 'cron', 'network-changed'].includes(type), `不应拦截第三方响应或注册未知脚本：${type}`);
+    const loc = line.match(/\bscript-path=([^,\s]+)/);
+    assert.ok(loc, '规则必须关联外置脚本：' + line);
+    const url = new URL(loc[1]);
+    assert.equal(url.protocol, 'https:');
+    assert.equal(url.search + url.hash, '', '脚本地址必须不带构建版本、查询串或片段');
+    const match = url.pathname.match(/\/main\/(scripts\/routes\/[\w-]+\.js)$/);
+    assert.ok(match, '脚本必须是 main 分支上稳定、独立的路由文件：' + url);
+    return { type, line, file: match[1], code: read(match[1]), re: type === 'http-request' ? new RegExp(line.split(/\s+/)[1]) : null };
+  });
+  const matches = url => rules.filter(rule => rule.re && rule.re.test(url));
+  const route = (p, origin = base) => {
+    const hits = matches(origin + p);
+    assert.equal(hits.length, 1, `${file}: ${origin}${p} 应只命中一条规则，实际 ${hits.map(r => r.file)}`);
+    return hits[0];
   };
-  for (var k in extra) ctx[k] = extra[k];
-  vm.createContext(ctx);
-  vm.runInContext(CODE, ctx, { timeout: 5000 });
-  return ctx;
+  const apiFiles = actions.map(action => {
+    const rule = route('/api/' + action);
+    assert.match(rule.line, /\bargument=\[\{demo\}\]/);
+    if (action !== 'state') assert.match(rule.line, /\brequires-body=true\b/);
+    return rule.file;
+  });
+  assert.equal(new Set(apiFiles).size, actions.length, '8 个动作应分别加载自己的脚本');
+  const resources = ['/', '/index.html', '/ui.svg', '/manifest.webmanifest', '/sw.js', ...icons];
+  const unknown = ['/api/missing', '/api/state/more', '/api/logins'];
+  for (const p of [...actions.map(s => '/api/' + s), ...resources, ...unknown]) {
+    assert.equal(route(p + '?probe=1', 'https://door.test').file, route(p).file);
+  }
+  for (const u of ['https://example.test/', 'http://door.test.example/api/login', 'http://evil.test/?url=http://door.test/api/state', 'https://mobileapi3.qinlinkeji.com/api/app/v1/personal/info']) {
+    assert.equal(matches(u).length, 0, u + ' 不应进入插件脚本');
+  }
+  for (const p of resources) assert.doesNotMatch(route(p).line, /requires-body/);
+  const pageFile = route('/').file;
+  assert.equal(route('/index.html').file, pageFile);
+  const background = ['cron', 'network-changed'].map(type => {
+    const hits = rules.filter(rule => rule.type === type);
+    assert.equal(hits.length, 1, `${file}: 应有一条 ${type} 任务`);
+    return hits[0];
+  });
+  assert.match(background[0].line, /^cron\s+"7 \*\/6 \* \* \*"\s/);
+  assert.equal(background[0].file, background[1].file);
+  const groups = [...apiFiles, ...['/', '/ui.svg', '/manifest.webmanifest', '/sw.js', icons[0], unknown[0]].map(p => route(p).file), background[0].file];
+  assert.equal(new Set(groups).size, groups.length, '各类静态资源、未知 API、后台任务均应与业务脚本分离');
+  for (const rule of rules) {
+    assert.doesNotMatch(rule.code, /data:image\/png;base64|iVBORw0KGgo|\$utils\.md5/i, rule.file + ' 不应嵌入 PNG 或依赖 Loon 不提供的 MD5');
+    if (rule.file !== pageFile) assert.doesNotMatch(rule.code, /<!doctype\s+html|<html[\s>]|apple-mobile-web-app-capable/i, rule.file + ' 不应携带页面 HTML');
+  }
+  return { file, route, background, defaultDemo: demo[1] === 'true' };
 }
 
-/* 1. request 时机 + 本地域名 → 返回页面，而不是发请求出去 */
-var home = run({ $request: { url: 'http://door.test/', method: 'GET', headers: {}, body: '' } });
-assert.ok(home.__done && home.__done.response, '首页应该由脚本直接返回');
-assert.strictEqual(home.__done.response.status, 200);
-assert.ok(/text\/html/.test(home.__done.response.headers['Content-Type']));
-assert.ok(home.__done.response.body.indexOf('apple-mobile-web-app-capable') > 0, '应是 PWA 页面');
-assert.ok(!home.__http, '不应该向外发任何请求');
-
-/* 2. request 时机 + /api/ → 返回 JSON */
-var api = run({ $request: { url: 'http://door.test/api/state', method: 'GET', headers: {}, body: '' } });
-assert.strictEqual(api.__done.response.status, 200);
-var st = JSON.parse(api.__done.response.body);
-assert.ok(st.doors.length > 0, '演示模式应有门');
-assert.ok(!api.__http, '状态接口不应该出网');
-
-/* 2b. 关掉演示（demo=false）→ 不返回假门，进入待登录状态 */
-var liveCtx = run({ $argument: 'demo=false', $request: { url: 'http://door.test/api/state', method: 'GET', headers: {}, body: '' } });
-var liveSt = JSON.parse(liveCtx.__done.response.body);
-assert.strictEqual(liveSt.mode, 'live', 'demo=false 时应为 live 模式');
-assert.strictEqual(liveSt.doors.length, 0, 'live 模式下不能出现演示门');
-assert.strictEqual(liveSt.session, '', 'live 且未登录时不应有会话');
-
-/* 3. request 时机 + 别的域名 → 什么都不做（$done 未被调用 = 放行） */
-var pass = run({ $request: { url: 'https://www.baidu.com/', method: 'GET', headers: {}, body: '' } });
-assert.ok(!pass.__done, '第三方域名必须原样放行');
-
-/* 4. response 时机 → 只嗅探会话，不改响应 */
-var sniff = run({
-  $request: { url: 'https://mobileapi3.qinlinkeji.com/api/app/v1/personal/info', method: 'POST', headers: {}, body: '' },
-  $response: { status: 200, headers: {}, body: '{"code":0,"data":{"sessionId":"app:abcdef0123456789abcdef0123456789"}}' }
-});
-assert.ok(sniff.__done && typeof sniff.__done === 'object', 'response 阶段必须调用 $done');
-assert.strictEqual(sniff.__done.response, undefined, '嗅探阶段不能改写响应体');
-assert.strictEqual(Object.keys(sniff.__done).length, 0, 'response 阶段应原样放行（$done({})）');
-
-/* 5. cron 时机（无 $request / $response）→ 不抛错、直接结束 */
-var cron = run({});
-assert.ok(!cron.__done || cron.__done.response === undefined, 'cron 阶段不应生成任何响应');
-
-/* 6. 插件本身：返回页面必须走 http-request 脚本，[rewrite] 段不能承载脚本 */
-var plug = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'qinlin-door.lpx'), 'utf8');
-
-['[Argument]', '[General]', '[rule]', '[host]', '[script]', '[mitm]'].forEach(function (sec) {
-  assert.ok(plug.split('\n').some(function (l) { return l.trim() === sec; }), '必须有 ' + sec + ' 节');
-});
-
-var scriptSec = plug.split('[script]')[1].split('[mitm]')[0];
-var reqRules = scriptSec.split('\n').filter(function (l) { return l.trim().indexOf('http-request') === 0; });
-assert.ok(reqRules.length >= 2, '静态与接口必须拆成多条 http-request 规则');
-assert.ok(reqRules.some(function (l) { return /api\\\//.test(l); }), '必须有一条专门匹配 /api/ 的规则');
-assert.ok(reqRules.some(function (l) { return l.indexOf('(\\?.*)?$') >= 0; }), '必须有一条专门匹配页面根路径的规则');
-var apiRule = reqRules.filter(function (l) { return /api\\\//.test(l); })[0] || '';
-assert.ok(apiRule.indexOf('requires-body=true') > 0, '接口是 POST，必须带 requires-body=true');
-var pageRules = reqRules.filter(function (l) { return !/api\\\//.test(l); });
-assert.ok(pageRules.every(function (l) { return l.indexOf('requires-body') < 0; }), '页面与静态是 GET，不该带 requires-body');
-assert.ok(reqRules.every(function (l) { return l.indexOf('script-path=') > 0; }), '每条规则都要指向外置脚本');
-assert.ok(/http-response .*mobileapi3/.test(scriptSec), '抓会话必须是 http-response 脚本');
-assert.ok(/cron "/.test(scriptSec), '必须有 cron 后台任务');
-assert.ok(/network-changed /.test(scriptSec), '必须有 network-changed 任务');
-assert.ok(/^DOMAIN,door\.test,DIRECT$/m.test(plug), '必须有 DIRECT 兜底，避免未命中时掉进 final');
-
-/* 如果真出现 [rewrite] 节，里面绝不能有 script-path（Loon 会丢弃该行，整段变空） */
-var rewriteLines = plug.split('\n');
-var rwStart = rewriteLines.findIndex(function (l) { return l.trim() === '[rewrite]'; });
-if (rwStart >= 0) {
-  var rwBody = [];
-  for (var i = rwStart + 1; i < rewriteLines.length && rewriteLines[i].trim().charAt(0) !== '['; i++) rwBody.push(rewriteLines[i]);
-  assert.ok(rwBody.join('\n').indexOf('script-path') < 0, '[rewrite] 段不能写 script-path，会被丢弃');
+/* 没有 Node 模块、fetch 或真实 $httpClient。默认禁止任何外呼；即便业务吞下错误也会由宿主检查。 */
+async function run(rule, { request, store = {}, argument = { demo: true }, upstream = {}, code = rule.code } = {}) {
+  const calls = [];
+  const unexpected = [];
+  let timeout;
+  const deadline = new Promise((_, reject) => { timeout = setTimeout(() => reject(Error(rule.file + ' 没有调用 $done')), 2000); });
+  try {
+    const result = await Promise.race([deadline, new Promise((resolve, reject) => {
+      const ctx = {
+        $loon: 'iPhone 18.0 3.5.1(1010)', $argument: argument,
+        $persistentStore: { read: k => store[k], write: (v, k) => { store[k] = v; return true; } },
+        $httpClient: { post: (opts, cb) => {
+          calls.push(opts);
+          const url = new URL(opts.url), target = url.origin + url.pathname;
+          if (!Object.hasOwn(upstream, target)) { unexpected.push(target); return cb({ error: '禁止出网' }, null, ''); }
+          cb(null, { status: 200 }, JSON.stringify(upstream[target]));
+        } },
+        // HTTP stub 同步回调，不等待或触发业务的网络超时；由宿主 deadline 验证异步 $done。
+        setTimeout: () => 1, clearTimeout: () => {}, $done: resolve
+      };
+      if (request) ctx.$request = request;
+      try { vm.runInNewContext(code, ctx, { filename: rule.file, timeout: 1500 }); } catch (e) { reject(e); }
+    })]);
+    assert.deepEqual(unexpected, [], `${rule.file}: 脚本发起未预期请求`);
+    return { response: result && result.response, calls };
+  } finally { clearTimeout(timeout); }
 }
-assert.ok(plug.indexOf('[Script:') < 0, '不能内联 [Script:xxx.js]');
-assert.ok(plug.indexOf('REJECT') < 0, '不能出现 REJECT（会掐断连接）');
-assert.ok(/^DOMAIN,door\.test,DIRECT$/m.test(plug), '必须有 DIRECT 兜底，避免未命中时掉进 final 走代理');
-assert.ok(Buffer.byteLength(plug, 'utf8') < 4000, '插件本体应保持精简');
 
-/* 7. 外置脚本可以独立跑起来（证明发布出去的那份是完整可用的） */
-var ext = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'qinlin-primitive.js'), 'utf8');
-function runExt(url) {
-  var cache = {};
-  var ctx = {
-    $persistentStore: { read: function (k) { return cache[k]; }, write: function (v, k) { cache[k] = v; return true; } },
-    console: { log: function () {} },
-    setTimeout: setTimeout, clearTimeout: clearTimeout, $loon: 'iPhone15,2 18.0 3.5.1(1010)',
-    $argument: 'demo=true',
-    $httpClient: { post: function (o, cb) { cb({ error: 'test' }, null, ''); } },
-    $request: { url: url, method: 'GET', headers: {}, body: '' },
-    $done: function (r) { ctx.__done = r; }
-  };
-  vm.createContext(ctx);
-  vm.runInContext(ext, ctx, { timeout: 5000 });
-  return ctx;
+async function request(plugin, p, body, options = {}) {
+  const headers = body === undefined ? {} : { Origin: base, 'Content-Type': 'application/json' };
+  const req = { url: base + p, method: body === undefined ? 'GET' : 'POST', headers, body: body === undefined ? '' : JSON.stringify(body) };
+  const result = await run(plugin.route(p), { ...options, request: req });
+  assert.ok(result.response, p + ' 必须由脚本返回响应');
+  return result;
 }
-var extHome = runExt('http://door.test/');
-assert.ok(extHome.__done && extHome.__done.response && extHome.__done.response.status === 200, '外置脚本：首页应返回 200');
-assert.ok(/apple-mobile-web-app-capable/.test(extHome.__done.response.body), '外置脚本：首页应是 PWA');
-var extApi = runExt('http://door.test/api/state');
-assert.strictEqual(JSON.parse(extApi.__done.response.body).doors.length > 0, true, '外置脚本：接口应返回演示门');
+async function api(plugin, action, body, options) {
+  const result = await request(plugin, '/api/' + action, body, options);
+  assert.equal(result.response.status, 200, action);
+  assert.match(result.response.headers['Content-Type'], /application\/json/);
+  assert.match(result.response.headers['Cache-Control'], /no-store/);
+  return { data: JSON.parse(result.response.body), calls: result.calls };
+}
 
-console.log('✔ 三时机分派全部正确（首页 / 接口 / 放行 / 嗅探 / 定时）');
-console.log('✔ 演示开关生效（demo=false → live 且无假门）');
-console.log('✔ 插件结构正确（http-request 返回页面，rewrite 段不放脚本）');
-assert.ok(ext.indexOf('$utils.md5') < 0, 'Loon 没有 $utils.md5，签名必须用内置实现');
+async function staticAndBackground(plugin) {
+  const home = (await request(plugin, '/')).response;
+  assert.equal(home.status, 200);
+  assert.match(home.headers['Content-Type'], /text\/html/);
+  assert.match(home.body, /apple-mobile-web-app-capable/);
+  assert.match(home.body, /\/ui\.svg#/);
+  assert.equal((await request(plugin, '/index.html?home=1')).response.body, home.body);
+  const sprite = (await request(plugin, '/ui.svg')).response;
+  assert.equal(sprite.status, 200);
+  assert.match(sprite.headers['Content-Type'], /image\/svg\+xml/);
+  assert.match(sprite.body, /<symbol\b[^>]*\bid="star"/);
+  const manifest = (await request(plugin, '/manifest.webmanifest')).response;
+  assert.equal(manifest.status, 200);
+  assert.match(manifest.headers['Content-Type'], /manifest\+json/);
+  const appIcon = JSON.parse(manifest.body).icons[0].src;
+  assert.match(appIcon, /^https:\/\/[^?#]+\/main\/assets\/icon-180\.png$/);
+  assert.ok(home.body.includes(appIcon));
+  const sw = (await request(plugin, '/sw.js')).response;
+  assert.equal(sw.status, 200);
+  assert.match(sw.headers['Content-Type'], /javascript/);
+  assert.match(sw.body, /addEventListener\(['"]fetch['"]/);
+  for (const p of icons) {
+    const redirect = (await request(plugin, p)).response;
+    assert.equal(redirect.status, 302, p);
+    assert.equal(redirect.headers.Location, appIcon);
+  }
+  const missing = (await request(plugin, '/api/missing?x=1')).response;
+  assert.equal(missing.status, 404);
+  assert.equal(JSON.parse(missing.body).ok, false);
+  for (const bg of plugin.background) assert.equal((await run(bg, { argument: { demo: false } })).response, undefined);
+}
 
-console.log('✔ 外置脚本可独立运行（首页 / 接口）');
-console.log('✔ 不依赖 $utils.md5（内置纯 JS MD5）');
+async function demoFlow(plugin) {
+  const options = { store: {}, argument: { demo: true } };
+  const call = async (action, body) => (await api(plugin, action, body, options)).data;
+  const initial = await call('state');
+  assert.equal(initial.mode, 'mock');
+  assert.ok(initial.doors.length > 0);
+  assert.equal((await api(plugin, 'state', undefined, { argument: 'demo=true' })).data.mode, 'mock');
+  assert.equal((await api(plugin, 'state', undefined, { argument: 'demo=false' })).data.mode, 'live');
+  const door = initial.doors[initial.doors.length - 1];
+  const pair = { doorId: door.id, communityId: door.communityId };
+  assert.equal((await call('sync', {})).ok, true);
+  assert.equal((await call('fav', { ...pair, on: true })).ok, true);
+  assert.equal((await call('default', pair)).ok, true);
+  const state = await call('state');
+  assert.deepEqual(state.favorites, [{ id: pair.doorId, communityId: pair.communityId }]);
+  assert.equal(state.defaultDoorId, pair.doorId);
+  const blocked = await run(plugin.route('/api/fav'), { ...options, request: {
+    url: base + '/api/fav', method: 'POST', headers: { Origin: 'https://elsewhere.test', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...pair, on: false })
+  } });
+  assert.equal(blocked.response.status, 403, '跨源请求不能修改收藏');
+  assert.deepEqual((await call('state')).favorites, state.favorites, '拒绝请求后存储不变');
+  assert.equal((await call('fav', { ...pair, on: false })).ok, true);
+  assert.deepEqual((await call('state')).favorites, []);
+  assert.equal((await call('open', pair)).ok, true); // 只验证模拟回包，run 默认不允许任何 HTTP。
+  assert.equal((await call('sms', { mobile })).ok, true);
+  assert.equal((await call('login', { mobile, code: '000000' })).ok, false);
+  assert.equal((await call('login', { mobile, code: '123456' })).ok, true);
+  const live = { argument: { demo: false }, store: options.store };
+  assert.equal((await api(plugin, 'state', undefined, live)).data.session, '', '演示登录不能授权真实模式');
+  assert.equal((await call('logout', {})).ok, true);
+}
+
+/* --demo 没有协议常量：先验证发布脚本明确失败，再用纯测试常量在内存中打包同一入口。 */
+const fixtureBundles = {};
+function fixtureBundle(action) {
+  if (!fixtureBundles[action]) fixtureBundles[action] = require('esbuild').buildSync({
+    stdin: { contents: `import { runAction, ${action} } from './src/actions.mjs'; runAction(${action});`, resolveDir: root },
+    write: false, bundle: true, format: 'iife', target: 'safari13', define: {
+      __QINLIN_AES_KEY__: JSON.stringify(testConfig.aesKey), __QINLIN_APP_ID__: JSON.stringify(testConfig.appId),
+      __QINLIN_APP_SECRET__: JSON.stringify(testConfig.appSecret)
+    }
+  }).outputFiles[0].text;
+  return fixtureBundles[action];
+}
+const md5 = text => crypto.createHash('md5').update(text).digest('hex').toUpperCase();
+async function liveFlow(plugin, demoBuild) {
+  const legacyDoor = { id: 'old-door', communityId: 'old-community' };
+  const options = { store: { 'qinlin.session': 'app:' + 'f'.repeat(32), 'qinlin.doors': JSON.stringify([legacyDoor]) }, argument: { demo: false } };
+  const state = async () => (await api(plugin, 'state', undefined, options)).data;
+  const initial = await state();
+  assert.equal(initial.mode, 'live');
+  assert.deepEqual(initial.doors, []);
+  assert.equal(initial.session, '', '不能采用旧插件曾捕获的会话');
+  const smsBody = { mobile };
+  const loginBody = { mobile, code: '739281' };
+  if (demoBuild) {
+    for (const [a, body] of [['sms', smsBody], ['login', loginBody]]) {
+      const { data } = await api(plugin, a, body, options);
+      assert.equal(data.ok, false, '缺常量时必须明确失败：' + a);
+      assert.doesNotMatch(data.msg, /call stack|递归|栈溢出/i);
+    }
+  }
+  const cfg = demoBuild ? testConfig : releaseConfig;
+  const invoke = (action, body, upstream) => api(plugin, action, body, {
+    ...options, upstream, ...(demoBuild ? { code: fixtureBundle(action) } : {})
+  });
+  const smsPath = 'https://gateway2.qinlinkeji.com/member/sms/sendSecurityCode';
+  const sms = await invoke('sms', smsBody, { [smsPath]: { code: 0 } });
+  assert.equal(sms.data.ok, true, '短信：' + sms.data.msg);
+  assert.equal(sms.calls.length, 1);
+  const s = new URL(sms.calls[0].url).searchParams;
+  const appId = cfg.appId || 'ql';
+  assert.equal(s.get('appid'), appId);
+  assert.equal(s.get('mobile'), mobile);
+  assert.match(s.get('nonce') || '', /^\d{4}$/);
+  assert.match(s.get('timestamp') || '', /^\d+$/);
+  assert.equal(s.get('version'), 'v2');
+  const smsSign = md5(`appid=${appId}&mobile=${mobile}&nonce=${s.get('nonce')}&timestamp=${s.get('timestamp')}&version=v2&appsecret=${cfg.appSecret}`);
+  assert.equal(s.get('sign'), smsSign, '短信签名应与独立 MD5 一致');
+  assert.equal(sms.calls[0].headers.sign, smsSign);
+
+  const loginPath = 'https://mobileapi3.qinlinkeji.com/api/app/v1/login';
+  const failure = await invoke('login', loginBody, { [loginPath]: { code: 401, message: '验证码无效' } });
+  assert.equal(failure.calls.length, 1, '真正进入登录 HTTP 分支后才能判定登录失败');
+  assert.equal(failure.data.ok, false);
+  assert.equal((await state()).session, '');
+  const login = await invoke('login', loginBody, {
+    [loginPath]: { code: 0, data: { sessionId: fakeSession } }
+  });
+  assert.equal(login.data.ok, true, '登录：' + login.data.msg);
+  assert.equal(login.calls.length, 1);
+  const post = login.calls[0], b = JSON.parse(post.body), q = new URL(post.url).searchParams;
+  assert.equal(q.get('sessionId'), '');
+  assert.equal(b.smsCode, loginBody.code);
+  assert.match(b.mobile, /^[0-9A-F]{32}$/);
+  const loginSign = md5(`appChannel=1&nonce=${b.nonce}&timestamp=${b.timestamp}&token=&version=${b.version}&key=qiAnlPinP`);
+  assert.equal(b.sign, loginSign, '登录签名应与独立 MD5 一致');
+  assert.equal(q.get('sign'), loginSign);
+  const bound = await state();
+  assert.equal(bound.session, 'bound');
+  assert.ok(!JSON.stringify([login.data, bound]).includes(fakeSession.slice(4)), '页面响应不得包含完整会话凭据');
+  const demoState = (await api(plugin, 'state', undefined, { ...options, argument: { demo: true } })).data;
+  assert.equal(demoState.session, 'demo', '正式登录不会改变另一个模式的登录状态');
+  const denied = (await api(plugin, 'open', { doorId: legacyDoor.id, communityId: legacyDoor.communityId }, options)).data;
+  assert.equal(denied.ok, false, '旧缓存条目不授予新会话开门权限');
+  assert.equal(denied.code, 'NO_DOOR');
+  assert.equal((await api(plugin, 'logout', {}, options)).data.ok, true);
+  assert.equal((await state()).session, '');
+}
+
+(async () => {
+  const plugins = ['qinlin-door.lpx', 'qinlin-test.lpx'].map(loadPlugin);
+  for (const plugin of plugins) {
+    await staticAndBackground(plugin);
+    await demoFlow(plugin);
+    await liveFlow(plugin, plugins[0].defaultDemo);
+    console.log(`${plugin.file}: 路由、静态资源、演示及短信登录已通过（离线）`);
+  }
+  if (plugins[0].defaultDemo) console.log('演示构建未含真实常量：签名回归使用相同入口与内存测试常量。');
+})().catch(err => { console.error(err); process.exitCode = 1; });

@@ -5,7 +5,10 @@
   "description": "亲邻开门 · Loon 插件 + iOS PWA 界面",
   "scripts": {
     "test": "node test/protocol.test.js && node test/phases.test.js",
-    "build": "node build.js",
-    "icon": "node assets/shot.js"
+    "build": "node script/build.js",
+    "icon": "for size in 180 192 512; do sips -s format png -z $size $size assets/icon.svg --out assets/icon-$size.png || exit 1; done"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
   }
 }

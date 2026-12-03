@@ -2,7 +2,7 @@
  * 亲邻开门 · Loon 核心（纯函数层，无 Loon API 依赖）
  * ------------------------------------------------------------------
  * 这一层把"签名 / 组包 / 解析"全部做完，并且不碰任何 $xxx 全局对象，
- * 这样同一份代码既能被 Loon 的脚本运行时 require，也能在 Node 里跑单元测试。
+ * 构建器和 Node 离线测试通过同一个 ESM 模块使用这些函数。
  *
  * 协议来源：吾爱破解 2137300 记要 + 客户端 libapp.so 字符串表
  *   gw       : mobileapi3.qinlinkeji.com   prefix = /api
@@ -19,10 +19,6 @@ var GW = 'https://mobileapi3.qinlinkeji.com/api';
 var GATEWAY2 = 'https://gateway2.qinlinkeji.com/member';
 var VERSION = '5.2.6';
 var APP_CHANNEL = '1';
-var PRIMITIVE_NAME = 'qinlin-door';
-
-/* 构建时注入：{ shell, icon, manifest, sw }；单独放脚本里跑时为空 */
-var TEMPLATE = null;
 
 /* ---------------- 工具 ---------------- */
 
@@ -319,51 +315,6 @@ function toQuery(obj) {
   }).join('&');
 }
 
-/* ---------------- 静态页渲染（模板由构建时注入） ---------------- */
-
-function pagePath(url) {
-  var m = String(url || '').match(/^https?:\/\/[^\/]+(\/[^?#]*)?/);
-  var p = (m && m[1]) || '/';
-  return p === '' ? '/' : p;
-}
-
-/**
- * @param {String} path 路径
- * @param {Object} data { shell: html, icon: dataURI, manifest: object, sw: js }
- * @returns {Object|null} { h: headers, b: body }
- */
-function page(path, data) {
-  if (!data) return null;
-  var p = path || '/';
-  if (p === '/' || p === '/index.html') {
-    var html = data.shell
-      .replace('__ICON_180__', data.icon)
-      .replace('__MANIFEST__', data.manifestHref || '/manifest.webmanifest');
-    return {
-      h: {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Referrer-Policy': 'no-referrer',
-        'X-Content-Type-Options': 'nosniff',
-        /* 单一源字面量：iOS 不支持 script-src-elem 的双重写法时也不会白屏 */
-        'Content-Security-Policy': "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
-      },
-      b: html,
-      csp: true
-    };
-  }
-  if (p === '/manifest.webmanifest') {
-    return { h: { 'Content-Type': 'application/manifest+json; charset=utf-8' }, b: JSON.stringify(data.manifest) };
-  }
-  if (p === '/sw.js') {
-    return { h: { 'Content-Type': 'application/javascript; charset=utf-8' }, b: data.sw };
-  }
-  if (p === '/favicon.ico' || p === '/apple-touch-icon.png' || p === '/icon-180.png') {
-    var b64 = String(data.icon || '').replace(/^data:image\/png;base64,/, '');
-    return { h: { 'Content-Type': 'image/png' }, b: b64, base64: true };
-  }
-  return null;
-}
-
 /* ---------------- 响应解析 ---------------- */
 
 function parseBody(body) {
@@ -380,15 +331,6 @@ function readSession(data) {
   if (!data || typeof data !== 'object') return '';
   var v = data.sessionId || data.sessionID || data.token || '';
   return normalizeSession(v);
-}
-
-/**
- * 从"任意接口"的响应里捞出 sessionId，做兜底捕获。
- * 例：用户偶尔用官方 App 打开一次，personal/info 的新会话就能被我们截下。
- */
-function sniffSession(bodyText) {
-  var m = String(bodyText || '').match(/app:[0-9a-fA-F]{32}/);
-  return m ? m[0].toLowerCase() : '';
 }
 
 /* ---------------- 门列表归一化 ---------------- */
@@ -494,37 +436,9 @@ function maskMobile(m) {
   return s.slice(0, 3) + '****' + s.slice(7);
 }
 
-module.exports = {
-  SALT: SALT,
-  GW: GW,
-  GATEWAY2: GATEWAY2,
-  VERSION: VERSION,
-  APP_CHANNEL: APP_CHANNEL,
-  PRIMITIVE_NAME: PRIMITIVE_NAME,
-  nowStamp: nowStamp,
-  isDigits: isDigits,
-  randomDigits: randomDigits,
-  normalizeSession: normalizeSession,
-  sessionToMasked: sessionToMasked,
-  signParams: signParams,
-  buildOpenParams: buildOpenParams,
-  openUrl: openUrl,
-  toQuery: toQuery,
-  parseBody: parseBody,
-  hasSession: hasSession,
-  readSession: readSession,
-  sniffSession: sniffSession,
-  normalizeDoors: normalizeDoors,
-  readCommunities: readCommunities,
-  typeLabel: typeLabel,
-  maskMobile: maskMobile,
-  loginRequest: loginRequest,
-  aesEcbEncryptHex: aesEcbEncryptHex,
-  hexToBytes: hexToBytes,
-  bytesToHex: bytesToHex,
-  toUpperHex: toUpperHex,
-  md5hex: md5hex,
-  pagePath: pagePath,
-  page: page,
-  TEMPLATE: TEMPLATE
+export {
+  SALT, GW, GATEWAY2, VERSION, APP_CHANNEL, nowStamp, isDigits, randomDigits,
+  normalizeSession, sessionToMasked, signParams, buildOpenParams, openUrl, toQuery,
+  parseBody, hasSession, readSession, normalizeDoors, readCommunities, typeLabel,
+  maskMobile, loginRequest, aesEcbEncryptHex, hexToBytes, bytesToHex, toUpperHex, md5hex
 };

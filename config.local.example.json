@@ -1,7 +1,7 @@
 {
-  "_readme": "复制成 config.local.json 后填好，再 node build.js —— 生成 live 版插件。这个文件不要提交。",
+  "_readme": "发布版沿用的公开客户端常量。可复制为被 Git 忽略的 config.local.json 以覆盖本地构建。",
   "title": "亲邻开门",
-  "appId": "ql",
-  "appSecret": "短信签名的 appsecret（libapp.so 字符串表里搜 appsecret 附近）",
-  "aesKey": "AES-128 密钥，32 位 hex，包内常量，用于加密 mobile 字段"
+  "appId": "gbDjIZQSOpCMX49P",
+  "appSecret": "OKFoQ9MmNXQtcyXROo4PnaFkfDPTHuDg",
+  "aesKey": "FBC213C4C7BEEBD2AA4EDBF0F681C41B"
 }

@@ -40,17 +40,10 @@
 
   var TYPE = { gate: '小区大门', building: '单元门', custom: '自定义', common: '常用', other: '门禁' };
 
-  var ICO = {
-    gate: '<svg viewBox="0 0 24 24"><path d="M3 20h18M5 20V9l7-5 7 5v11"/><path d="M9 20v-6h6v6"/></svg>',
-    building: '<svg viewBox="0 0 24 24"><path d="M7 20V4h10v16M4 20h16"/><path d="M11 8h.01M13 8h.01M11 12h.01M13 12h.01"/></svg>',
-    custom: '<svg viewBox="0 0 24 24"><path d="M4 17V7l8-4 8 4v10l-8 4z"/><path d="M4 7l8 4 8-4M12 11v10"/></svg>',
-    common: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>',
-    power: '<svg viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>',
-    key: '<svg viewBox="0 0 24 24"><circle cx="8" cy="14" r="3.2"/><path d="M10.4 11.6L19 3m-3 3l2.2 2.2M14 5l2.2 2.2"/></svg>',
-    star: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.8l6.1-.7z"/></svg>',
-    refresh: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg>',
-    swap: '<svg viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>'
-  };
+  var ICO = Object.create(null);
+  ['gate', 'building', 'custom', 'common', 'power', 'key', 'star', 'refresh', 'swap'].forEach(function (name) {
+    ICO[name] = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="/ui.svg#' + name + '"></use></svg>';
+  });
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -58,9 +51,7 @@
     });
   }
 
-  /* ---------- 网络 ----------
-   * 接口走 POST + JSON：手机号不进 URL，也不落进访问记录。
-   * 插件里接口规则单独一条并带 requires-body=true，与页面规则互不影响。 */
+  /* 手机号和验证码只放在发往本地接口的 POST 请求体中。 */
   function api(path, payload) {
     var opt = {
       method: payload ? 'POST' : 'GET',
@@ -107,7 +98,7 @@
     return (
       '<header class="head">' +
         '<div>' +
-          '<div class="brand"><span class="led' + (ok ? ' on' : '') + '"></span>' + (state.mock ? '演示' : '亲邻开门') + '</div>' +
+          '<div class="brand"><span class="led' + (ok ? ' on' : '') + '"></span>' + (state.mode === 'mock' ? '演示' : '亲邻开门') + '</div>' +
           '<h1>开门</h1>' +
         '</div>' +
         (ok
@@ -167,7 +158,7 @@
         '<div class="empty">' +
           '<span class="emptyico">' + ICO.key + '</span>' +
           '<p class="big">登录一次，从此点开就走</p>' +
-          '<p class="sub">短信验证码登录，会话存在本机 Loon 里，不经过任何服务器。</p>' +
+          '<p class="sub">用本人手机号验证，登录会话保存在本机 Loon，不会返回给网页。</p>' +
           '<button class="primary" id="btn-bind">用手机号登录</button>' +
         '</div>'
       );
@@ -205,7 +196,7 @@
     return (
       '<div class="sheet" id="sheet"><div class="card" role="dialog" aria-modal="true">' +
         '<h2>' + (code ? '输入验证码' : '手机号登录') + '</h2>' +
-        '<p class="hint">' + (code ? '短信验证码已发到 ' + esc(S.mobile.slice(0, 3)) + '****' + esc(S.mobile.slice(7)) : '和官方 App 同一个账号，登录后会话由本机接管。') + '</p>' +
+        '<p class="hint">' + (code ? '短信验证码已发到 ' + esc(S.mobile.slice(0, 3)) + '****' + esc(S.mobile.slice(7)) : '请输入本人亲邻账号绑定的手机号。') + '</p>' +
         (code ? '' : '<input id="f-mobile" class="input" type="tel" inputmode="numeric" maxlength="11" placeholder="11 位手机号" value="' + esc(S.mobile) + '">') +
         (code ? '<input id="f-code" class="input" type="tel" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="验证码" value="' + esc(S.code) + '">' : '') +
         '<p class="err">' + esc(S.err) + '</p>' +
@@ -219,9 +210,6 @@
     var state = S.state || {};
     app.innerHTML = header(state) + body(state) + loginSheet() +
       (S.toast ? '<div class="toast ' + S.toast.kind + '">' + esc(S.toast.text) + '</div>' : '');
-    document.body.style.backgroundImage = state.mock
-      ? ''
-      : '';
     var f = document.getElementById('f-mobile') || document.getElementById('f-code');
     if (f) setTimeout(function () { f.focus(); }, 80);
   }

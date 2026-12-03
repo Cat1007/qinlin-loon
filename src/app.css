@@ -47,6 +47,9 @@ body {
   display: flex; flex-direction: column;
 }
 
+/* 图标仅用于显示，点击仍由原来的按钮或星标热区处理。 */
+.ui-icon { pointer-events: none; }
+
 /* 头部 */
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: .7rem; }
 .brand { display: inline-flex; align-items: center; gap: .4rem; font-size: .74rem; font-weight: 700; letter-spacing: .14em; color: var(--t2); }
