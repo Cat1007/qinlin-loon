@@ -139,7 +139,31 @@ async function staticAndBackground(plugin) {
   assert.match(home.headers['Content-Type'], /text\/html/);
   assert.match(home.body, /apple-mobile-web-app-capable/);
   assert.match(home.body, /\/ui\.svg#/);
-  assert.equal((await request(plugin, '/index.html?home=1')).response.body, home.body);
+  const index = (await request(plugin, '/index.html?home=1')).response;
+  assert.equal(index.body, home.body);
+  const tag = '"' + crypto.createHash('sha256').update(home.body).digest('hex') + '"';
+  assert.equal(home.headers['Cache-Control'], 'private, no-cache');
+  assert.equal(index.headers['Cache-Control'], home.headers['Cache-Control']);
+  assert.equal(home.headers.ETag, tag);
+  assert.equal(index.headers.ETag, tag);
+  const conditional = async (method, headers) => (await run(plugin.route('/'), {
+    request: { url: base + '/', method, headers }
+  })).response;
+  for (const [method, headers] of [
+    ['GET', { 'If-None-Match': tag }], ['GET', { 'if-none-match': '"old", W/' + tag }],
+    ['HEAD', { 'IF-NONE-MATCH': '*' }]
+  ]) {
+    const hit = await conditional(method, headers);
+    assert.equal(hit.status, 304);
+    assert.equal(hit.body, undefined);
+    assert.equal(hit.headers.ETag, tag);
+    assert.equal(hit.headers['Cache-Control'], home.headers['Cache-Control']);
+  }
+  const changed = await conditional('GET', { 'If-None-Match': '"old"' });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body, home.body);
+  assert.equal(changed.headers.ETag, tag);
+  assert.equal((await conditional('HEAD', {})).body, '');
   const sprite = (await request(plugin, '/ui.svg')).response;
   assert.equal(sprite.status, 200);
   assert.match(sprite.headers['Content-Type'], /image\/svg\+xml/);

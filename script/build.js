@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const esbuild = require('esbuild');
@@ -59,13 +60,31 @@ for (const [name, label] of Object.entries(actions)) {
 
 function staticRoute(name, pattern, label, status, headers, body) {
   const response = { status, headers: { 'Cache-Control': 'no-store', ...headers }, body };
-  write(`${routeDir}/${name}.js`, `(() => {\n  const response = ${JSON.stringify(response)};\n` +
-    (name === 'page' ? `  const build = typeof $loon !== 'undefined' && /\\((\\d+)\\)/.exec(String($loon));\n  if (!build || Number(build[1]) < 1030) delete response.headers['Content-Security-Policy'];\n` : '') +
-    '  $done({ response });\n})();\n');
+  write(`${routeDir}/${name}.js`, `(() => {\n  const response = ${JSON.stringify(response)};\n  $done({ response });\n})();\n`);
   request(pattern, name, label);
 }
+
+function pageRoute(headers, body) {
+  const tag = '"' + createHash('sha256').update(body).digest('hex') + '"';
+  write(`${routeDir}/page.js`, `(() => {
+  const headers = ${JSON.stringify({ ...headers, 'Cache-Control': 'private, no-cache', ETag: tag })};
+  const build = typeof $loon !== 'undefined' && /\\((\\d+)\\)/.exec(String($loon));
+  if (!build || Number(build[1]) < 1030) delete headers['Content-Security-Policy'];
+  const requestHeaders = $request.headers || {};
+  const field = Object.keys(requestHeaders).find(key => key.toLowerCase() === 'if-none-match');
+  const method = String($request.method || 'GET').toUpperCase();
+  if (field && (method === 'GET' || method === 'HEAD')) {
+    const tags = String(requestHeaders[field]);
+    if (tags.trim() === '*' || tags.split(',').some(tag => tag.trim().replace(/^W\\//, '') === headers.ETag)) {
+      return $done({ response: { status: 304, headers } });
+    }
+  }
+  $done({ response: { status: 200, headers, body: method === 'HEAD' ? '' : ${JSON.stringify(body)} } });
+})();\n`);
+  request('(?:index\\.html)?', 'page', '页面');
+}
 const csp = `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' ${new URL(icon).origin}; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`;
-staticRoute('page', '(?:index\\.html)?', '页面', 200, { 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp }, html);
+pageRoute({ 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp }, html);
 staticRoute('manifest', 'manifest\\.webmanifest', '应用清单', 200, { 'Content-Type': 'application/manifest+json; charset=utf-8' }, manifest);
 staticRoute('ui', 'ui\\.svg', '界面图标', 200, { 'Content-Type': 'image/svg+xml' }, read('assets/ui.svg'));
 staticRoute('sw', 'sw\\.js', '离线脚本', 200, { 'Content-Type': 'application/javascript; charset=utf-8' }, read('src/sw.js'));
