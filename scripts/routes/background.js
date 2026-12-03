@@ -265,12 +265,18 @@
     }
     return "";
   }
-  function normDoor(d, fallbackGroup) {
-    if (!d || typeof d !== "object") return null;
-    var doorId = firstString(d, ["doorControlId", "doorId", "id", "doorControlID", "doorcontrolid"]);
-    var commId = firstString(d, ["communityId", "communityID", "communityid", "community.id"]);
-    if (!doorId || !commId) return null;
-    var name = firstString(d, ["doorName", "doorControlName", "name", "doorAlias", "alias", "remark"]) || "门 " + doorId;
+  function recordId(value) {
+    if (typeof value !== "string" && typeof value !== "number") return "";
+    var id = String(value).trim();
+    return id && id !== "0" && id !== "null" ? id : "";
+  }
+  function normDoor(d, fallbackGroup, scopedId) {
+    var doorId = recordId(d.doorControlId || d.doorControlID || d.doorcontrolid);
+    if (!scopedId && fallbackGroup && !doorId) doorId = recordId(d.doorId || d.id);
+    var declaredId = firstString(d, ["communityId", "communityID", "communityid", "community.id"]);
+    var commId = scopedId || recordId(declaredId);
+    if (!doorId || !commId || scopedId && declaredId && declaredId !== scopedId) return null;
+    var name = firstString(d, ["doorControlName", "doorName", "name", "deviceName", "remarkName", "doorAlias", "alias", "remark"]) || "门 " + doorId;
     var usefor = firstString(d, ["doorControlUsefor", "useFor", "type"]);
     var group = firstString(d, ["_group"]) || fallbackGroup;
     var type = "";
@@ -283,69 +289,53 @@
       communityId: commId,
       name,
       type,
-      community: firstString(d, ["communityName", "community.name"]),
+      community: firstString(d, ["communityName", "projectName", "community.name"]),
       sub: firstString(d, ["buildingName", "unitName", "address"])
     };
   }
-  function readCommunities(root) {
-    var out = [], seen = {};
-    function visit(v, depth) {
-      if (!v || depth > 6) return;
-      if (Array.isArray(v)) {
-        v.forEach(function(x) {
-          visit(x, depth + 1);
-        });
-        return;
+  var doorGroups = /* @__PURE__ */ new Map([
+    ["commonlyUsedDoor", "common"],
+    ["userDoorDTOS", "common"],
+    ["userDoorDTOs", "common"],
+    ["userDoorList", "common"],
+    ["gateDoorList", "gate"],
+    ["buildingDoorList", "building"],
+    ["customDoorList", "custom"]
+  ]);
+  function visitRecords(data, visit, groups) {
+    var stack = [[data, ""]];
+    while (stack.length) {
+      var [node, group] = stack.pop();
+      if (typeof node === "string" && /^\s*(?:\{|\[)/.test(node)) node = parseBody(node);
+      if (!node || typeof node !== "object") continue;
+      if (!Array.isArray(node)) visit(node, group);
+      var keys = Object.keys(node);
+      for (var i = keys.length - 1; i >= 0; i--) {
+        var key = keys[i];
+        stack.push([node[key], groups && groups.get(key) || group]);
       }
-      if (typeof v !== "object") return;
-      var id = v.communityId !== void 0 ? v.communityId : v.communityID;
-      if (id !== void 0 && id !== null && String(id).trim() !== "" && String(id) !== "0") {
-        var k = String(id);
-        if (!seen[k]) {
-          seen[k] = 1;
-          out.push(k);
-        }
-      }
-      Object.keys(v).forEach(function(k2) {
-        visit(v[k2], depth + 1);
-      });
     }
-    var node = root;
-    if (typeof node === "string") node = parseBody(node);
-    visit(node, 0);
-    return out;
   }
-  function normalizeDoors(data) {
-    var root = data && data.data !== void 0 ? data.data : data;
-    if (!root || typeof root !== "object") return [];
-    var groups = [
-      ["common", ["commonlyUsedDoor", "userDoorDTOS", "userDoorDTOs", "userDoorList"]],
-      ["gate", ["gateDoorList"]],
-      ["building", ["buildingDoorList"]],
-      ["custom", ["customDoorList"]]
-    ];
-    var seen = {};
-    var out = [];
-    groups.forEach(function(g) {
-      g[1].forEach(function(key) {
-        var arr = root[key];
-        if (!Array.isArray(arr)) return;
-        arr.forEach(function(d) {
-          var n = normDoor(d, g[0]);
-          if (!n) return;
-          var k = n.communityId + "/" + n.id;
-          if (seen[k]) return;
-          seen[k] = 1;
-          if (n.type === "other" && g[0] === "common") {
-            var u = String(d.doorControlUsefor || d.useFor || "");
-            n.type = u === "01" ? "gate" : u === "02" ? "building" : "common";
-          }
-          if (n.sub) n.name = n.name;
-          out.push(n);
-        });
-      });
+  function readCommunities(root) {
+    var ids = /* @__PURE__ */ new Set();
+    visitRecords(root, function(item) {
+      var id = recordId(item.communityId || item.communityID);
+      if (id) ids.add(id);
     });
-    return out;
+    return Array.from(ids);
+  }
+  function normalizeDoors(data, communityId) {
+    var scopedId = recordId(communityId), seen = /* @__PURE__ */ new Set(), doors = [];
+    visitRecords(data, function(item, group) {
+      var door = normDoor(item, group, scopedId);
+      if (!door) return;
+      var key = door.communityId + "/" + door.id;
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (door.type === "other" && group === "common") door.type = "common";
+      doors.push(door);
+    }, doorGroups);
+    return doors;
   }
 
   // scripts/qinlin-api.mjs
@@ -451,13 +441,15 @@
     var signed = signParams(biz || {}, token, md5hex, nowMs);
     var mode = opt.mode || "json";
     var q = { sessionId: token };
-    for (var k in signed) q[k] = signed[k];
+    if (!opt.listQuery) {
+      for (var k in signed) q[k] = signed[k];
+    }
     var url = GW + path + "?" + toQuery(q);
-    var headers = commonHeaders(token);
+    var headers = commonHeaders(opt.listQuery ? "" : token);
     var body = "";
     if (mode === "json") {
       headers["Content-Type"] = "application/json; charset=utf-8";
-      body = JSON.stringify(signed);
+      body = JSON.stringify(opt.listQuery ? Object.assign({}, signed, { timestamp: nowMs }) : signed);
     } else if (mode === "multipart") {
       var boundary = "qinlin-open-" + randomDigits(6) + Date.now().toString(36);
       headers["Content-Type"] = "multipart/form-data; boundary=" + boundary;
@@ -471,13 +463,21 @@
       try {
         $httpClient.post({ url, headers, body }, function(err, resp, data) {
           clearTimeout(timer);
-          if (err) return resolve({ code: -1, ok: false, msg: "网络错误：" + (err.error || err.message || err) });
+          if (err) return resolve({ code: -1, ok: false, msg: opt.listQuery ? "网络请求失败" : "网络错误：" + (err.error || err.message || err) });
           var text = clip(data);
           var parsed = parseBody(text);
           var code = parsed && parsed.code !== void 0 ? parsed.code : -3;
+          var status = resp && Number(resp.status);
+          var ok = code === 0;
+          if (opt.listQuery) {
+            if (typeof code === "string" && /^\d+$/.test(code)) code = Number(code);
+            ok = !!parsed && parsed.success !== false && (parsed.success === true || code === 0 || code >= 200 && code < 300);
+            if (code >= 400 || status && (status < 200 || status >= 300)) ok = false;
+            if (status === 401) code = 401;
+          }
           resolve({
             code,
-            ok: code === 0,
+            ok,
             data: parsed ? parsed.data : null,
             msg: parsed && (parsed.message || parsed.msg) || "",
             raw: text,
@@ -493,36 +493,35 @@
   function fetchDoors() {
     var sid = getSession();
     if (!sid) return Promise.resolve({ ok: false, code: "NO_SESSION", msg: "未绑定会话", doors: [] });
-    return signedPost("/app/user/v2/communityInfo", { method: "communityInfo" }, { sessionId: sid, mode: "json", timeout: 18e3 }).then(function(r) {
-      if (getSession() !== sid || r.code === 401 || /登录/.test(r.msg || "")) return { fail: "NO_SESSION" };
-      if (!r.ok) return { fail: r.msg || "小区列表请求失败" };
-      var communities = readCommunities(r.data);
-      if (!communities.length) return { fail: r.msg || "没有查到小区列表" };
-      return Promise.all(communities.map(function(cid) {
-        return signedPost("/app/user/v2/queryAllUserDoorByCache", { communityId: String(cid) }, { sessionId: sid, mode: "multipart", timeout: 18e3 }).then(function(d) {
+    function query(path, fields, mode) {
+      return signedPost("/app/user/v2/" + path, fields, { sessionId: sid, mode, listQuery: true, timeout: 8e3 });
+    }
+    function failure(stage, r) {
+      return stage + "失败：" + (r.msg || "HTTP " + (r.status || "未知") + "，业务码 " + r.code);
+    }
+    return query("communityInfo", { method: "communityInfo" }, "json").then(function(r) {
+      if (getSession() !== sid || r.code === 401) return { fail: "NO_SESSION" };
+      if (!r.ok) return { fail: failure("查询小区", r) };
+      return Promise.all(readCommunities(r.data).map(function(cid) {
+        return query("queryUserDoorByCacheNew", { communityId: cid }, "multipart").then(function(d) {
           if (d.code === 401) return { auth: true };
-          if (!d.ok) return { err: d.msg, doors: [] };
-          return { doors: normalizeDoors(d.data).map(function(x) {
-            if (!x.communityId) x.communityId = String(cid);
-            return x;
-          }) };
+          if (!d.ok) return { err: failure("查询门列表", d) };
+          return { doors: normalizeDoors(d.data, cid) };
         });
       })).then(function(list) {
         if (list.some(function(x) {
           return x.auth;
         })) return { fail: "NO_SESSION" };
-        var seen = {}, doors = [];
+        var doors = [], failed = list.filter(function(x) {
+          return x.err;
+        });
         list.forEach(function(x) {
           (x.doors || []).forEach(function(d) {
-            var k = d.communityId + "/" + d.id;
-            if (!seen[k]) {
-              seen[k] = 1;
-              doors.push(d);
-            }
+            doors.push(d);
           });
         });
-        if (!doors.length) return { fail: list[0] && list[0].err || "门列表为空" };
-        return { doors };
+        if (failed.length && !doors.length) return { fail: failed[0].err };
+        return { doors, msg: failed.length ? "部分小区未同步：" + failed[0].err : "" };
       });
     }).then(function(res) {
       if (res.fail === "NO_SESSION" || getSession() !== sid) {
@@ -536,17 +535,19 @@
       }
       writeJSON(K.doors, { owner: md5hex(sid), doors: res.doors });
       write(K.doorsAt, String(Date.now()));
-      var alive = {};
-      res.doors.forEach(function(d) {
-        alive[d.communityId + "/" + d.id] = 1;
-      });
-      var fv = favorites().filter(function(x) {
-        return alive[x.communityId + "/" + x.id];
-      });
-      writeJSON(K.fav, fv);
-      var oldDef = readJSON(K.def, null);
-      if (!oldDef) writeJSON(K.def, { id: res.doors[0].id, communityId: res.doors[0].communityId });
-      return { ok: true, doors: res.doors, msg: "" };
+      if (!res.msg) {
+        var alive = new Set(res.doors.map(function(d) {
+          return d.communityId + "/" + d.id;
+        }));
+        writeJSON(K.fav, favorites().filter(function(x) {
+          return alive.has(x.communityId + "/" + x.id);
+        }));
+        var oldDef = readJSON(K.def, null), first = res.doors[0];
+        if (!oldDef || !alive.has(oldDef.communityId + "/" + oldDef.id)) {
+          writeJSON(K.def, first ? { id: first.id, communityId: first.communityId } : null);
+        }
+      }
+      return { ok: true, doors: res.doors, msg: res.msg };
     });
   }
   function keepAlive() {

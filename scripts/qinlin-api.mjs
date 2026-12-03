@@ -146,14 +146,16 @@ function signedPost(path, biz, opt) {
   var mode = opt.mode || 'json';
 
   var q = { sessionId: token };
-  for (var k in signed) q[k] = signed[k];
+  if (!opt.listQuery) {
+    for (var k in signed) q[k] = signed[k];
+  }
   var url = core.GW + path + '?' + core.toQuery(q);
 
-  var headers = commonHeaders(token);
+  var headers = commonHeaders(opt.listQuery ? '' : token);
   var body = '';
   if (mode === 'json') {
     headers['Content-Type'] = 'application/json; charset=utf-8';
-    body = JSON.stringify(signed);
+    body = JSON.stringify(opt.listQuery ? Object.assign({}, signed, { timestamp: nowMs }) : signed);
   } else if (mode === 'multipart') {
     var boundary = 'qinlin-open-' + core.randomDigits(6) + Date.now().toString(36);
     headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary;
@@ -166,13 +168,21 @@ function signedPost(path, biz, opt) {
     try {
       $httpClient.post({ url: url, headers: headers, body: body }, function (err, resp, data) {
         clearTimeout(timer);
-        if (err) return resolve({ code: -1, ok: false, msg: '网络错误：' + (err.error || err.message || err) });
+        if (err) return resolve({ code: -1, ok: false, msg: opt.listQuery ? '网络请求失败' : '网络错误：' + (err.error || err.message || err) });
         var text = clip(data);
         var parsed = core.parseBody(text);
         var code = parsed && parsed.code !== undefined ? parsed.code : -3;
+        var status = resp && Number(resp.status);
+        var ok = code === 0;
+        if (opt.listQuery) {
+          if (typeof code === 'string' && /^\d+$/.test(code)) code = Number(code);
+          ok = !!parsed && parsed.success !== false && (parsed.success === true || code === 0 || (code >= 200 && code < 300));
+          if (code >= 400 || (status && (status < 200 || status >= 300))) ok = false;
+          if (status === 401) code = 401;
+        }
         resolve({
           code: code,
-          ok: code === 0,
+          ok: ok,
           data: parsed ? parsed.data : null,
           msg: (parsed && (parsed.message || parsed.msg)) || '',
           raw: text,
@@ -227,31 +237,28 @@ function fetchDoors() {
   var sid = getSession();
   if (!sid) return Promise.resolve({ ok: false, code: 'NO_SESSION', msg: '未绑定会话', doors: [] });
 
-  return signedPost('/app/user/v2/communityInfo', { method: 'communityInfo' }, { sessionId: sid, mode: 'json', timeout: 18000 })
+  function query(path, fields, mode) {
+    return signedPost('/app/user/v2/' + path, fields, { sessionId: sid, mode: mode, listQuery: true, timeout: 8000 });
+  }
+  function failure(stage, r) {
+    return stage + '失败：' + (r.msg || ('HTTP ' + (r.status || '未知') + '，业务码 ' + r.code));
+  }
+  return query('communityInfo', { method: 'communityInfo' }, 'json')
     .then(function (r) {
-      if (getSession() !== sid || r.code === 401 || /登录/.test(r.msg || '')) return { fail: 'NO_SESSION' };
-      if (!r.ok) return { fail: r.msg || '小区列表请求失败' };
-      var communities = core.readCommunities(r.data);
-      if (!communities.length) return { fail: r.msg || '没有查到小区列表' };
-      return Promise.all(communities.map(function (cid) {
-        return signedPost('/app/user/v2/queryAllUserDoorByCache', { communityId: String(cid) }, { sessionId: sid, mode: 'multipart', timeout: 18000 })
-          .then(function (d) {
-            if (d.code === 401) return { auth: true };
-            if (!d.ok) return { err: d.msg, doors: [] };
-            return { doors: core.normalizeDoors(d.data).map(function (x) {
-              if (!x.communityId) x.communityId = String(cid);
-              return x;
-            }) };
-          });
+      if (getSession() !== sid || r.code === 401) return { fail: 'NO_SESSION' };
+      if (!r.ok) return { fail: failure('查询小区', r) };
+      return Promise.all(core.readCommunities(r.data).map(function (cid) {
+        return query('queryUserDoorByCacheNew', { communityId: cid }, 'multipart').then(function (d) {
+          if (d.code === 401) return { auth: true };
+          if (!d.ok) return { err: failure('查询门列表', d) };
+          return { doors: core.normalizeDoors(d.data, cid) };
+        });
       })).then(function (list) {
         if (list.some(function (x) { return x.auth; })) return { fail: 'NO_SESSION' };
-        var seen = {}, doors = [];
-        list.forEach(function (x) { (x.doors || []).forEach(function (d) {
-          var k = d.communityId + '/' + d.id;
-          if (!seen[k]) { seen[k] = 1; doors.push(d); }
-        }); });
-        if (!doors.length) return { fail: (list[0] && list[0].err) || '门列表为空' };
-        return { doors: doors };
+        var doors = [], failed = list.filter(function (x) { return x.err; });
+        list.forEach(function (x) { (x.doors || []).forEach(function (d) { doors.push(d); }); });
+        if (failed.length && !doors.length) return { fail: failed[0].err };
+        return { doors: doors, msg: failed.length ? '部分小区未同步：' + failed[0].err : '' };
       });
     })
     .then(function (res) {
@@ -266,13 +273,15 @@ function fetchDoors() {
       }
       writeJSON(K.doors, { owner: core.md5hex(sid), doors: res.doors });
       write(K.doorsAt, String(Date.now()));
-      var alive = {};
-      res.doors.forEach(function (d) { alive[d.communityId + '/' + d.id] = 1; });
-      var fv = favorites().filter(function (x) { return alive[x.communityId + '/' + x.id]; });
-      writeJSON(K.fav, fv);
-      var oldDef = readJSON(K.def, null);
-      if (!oldDef) writeJSON(K.def, { id: res.doors[0].id, communityId: res.doors[0].communityId });
-      return { ok: true, doors: res.doors, msg: '' };
+      if (!res.msg) {
+        var alive = new Set(res.doors.map(function (d) { return d.communityId + '/' + d.id; }));
+        writeJSON(K.fav, favorites().filter(function (x) { return alive.has(x.communityId + '/' + x.id); }));
+        var oldDef = readJSON(K.def, null), first = res.doors[0];
+        if (!oldDef || !alive.has(oldDef.communityId + '/' + oldDef.id)) {
+          writeJSON(K.def, first ? { id: first.id, communityId: first.communityId } : null);
+        }
+      }
+      return { ok: true, doors: res.doors, msg: res.msg };
     });
 }
 

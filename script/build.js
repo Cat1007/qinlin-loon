@@ -78,7 +78,7 @@ rule('network-changed', 'background', '换网续期', 'argument=[{demo}], ');
 for (const [filename, isTest] of [['qinlin-door.lpx', false], ['qinlin-test.lpx', true]]) {
   write('plugin/' + filename, [
     '#!name=' + title + (isTest ? '(测试)' : ''), '#!desc=通过本人短信验证码登录，页面和接口由 Loon 本地提供。',
-    '#!author=LO', '#!homepage=https://github.com/Cat1007/qinlin-loon', '#!icon=' + icon,
+    '#!author=LO', '#!homepage=https://github.com/Cat1007/qinlin-loon', '#!icon=' + repo + '/assets/icon-192.png',
     '#!raw-url=' + repo + '/plugin/' + filename, '#!tag=门禁, 社区, 工具', '#!system=iOS, iPadOS', '#!loon_version=3.5.1(983)', '',
     '[Argument]', `demo = switch,${isTest || !live},tag=演示模式,desc=只返回假门，不连接亲邻服务器`, '',
     '[General]', 'bypass-tun =', 'skip-proxy =', 'real-ip =', 'dns-server =', '',

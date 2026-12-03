@@ -343,12 +343,19 @@ function firstString(obj, keys) {
   return '';
 }
 
-function normDoor(d, fallbackGroup) {
-  if (!d || typeof d !== 'object') return null;
-  var doorId = firstString(d, ['doorControlId', 'doorId', 'id', 'doorControlID', 'doorcontrolid']);
-  var commId = firstString(d, ['communityId', 'communityID', 'communityid', 'community.id']);
-  if (!doorId || !commId) return null;
-  var name = firstString(d, ['doorName', 'doorControlName', 'name', 'doorAlias', 'alias', 'remark']) || ('门 ' + doorId);
+function recordId(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return '';
+  var id = String(value).trim();
+  return id && id !== '0' && id !== 'null' ? id : '';
+}
+
+function normDoor(d, fallbackGroup, scopedId) {
+  var doorId = recordId(d.doorControlId || d.doorControlID || d.doorcontrolid);
+  if (!scopedId && fallbackGroup && !doorId) doorId = recordId(d.doorId || d.id);
+  var declaredId = firstString(d, ['communityId', 'communityID', 'communityid', 'community.id']);
+  var commId = scopedId || recordId(declaredId);
+  if (!doorId || !commId || (scopedId && declaredId && declaredId !== scopedId)) return null;
+  var name = firstString(d, ['doorControlName', 'doorName', 'name', 'deviceName', 'remarkName', 'doorAlias', 'alias', 'remark']) || ('门 ' + doorId);
   var usefor = firstString(d, ['doorControlUsefor', 'useFor', 'type']);
   var group = firstString(d, ['_group']) || fallbackGroup;
   var type = '';
@@ -361,69 +368,52 @@ function normDoor(d, fallbackGroup) {
     communityId: commId,
     name: name,
     type: type,
-    community: firstString(d, ['communityName', 'community.name']),
+    community: firstString(d, ['communityName', 'projectName', 'community.name']),
     sub: firstString(d, ['buildingName', 'unitName', 'address'])
   };
 }
 
-/**
- * 从 communityInfo 响应里捞出所有 communityId（结构可能嵌套，逐层扫）
- */
-function readCommunities(root) {
-  var out = [], seen = {};
-  function visit(v, depth) {
-    if (!v || depth > 6) return;
-    if (Array.isArray(v)) { v.forEach(function (x) { visit(x, depth + 1); }); return; }
-    if (typeof v !== 'object') return;
-    var id = v.communityId !== undefined ? v.communityId : v.communityID;
-    if (id !== undefined && id !== null && String(id).trim() !== '' && String(id) !== '0') {
-      var k = String(id);
-      if (!seen[k]) { seen[k] = 1; out.push(k); }
+var doorGroups = new Map([
+  ['commonlyUsedDoor', 'common'], ['userDoorDTOS', 'common'], ['userDoorDTOs', 'common'],
+  ['userDoorList', 'common'], ['gateDoorList', 'gate'], ['buildingDoorList', 'building'], ['customDoorList', 'custom']
+]);
+
+function visitRecords(data, visit, groups) {
+  var stack = [[data, '']];
+  while (stack.length) {
+    var [node, group] = stack.pop();
+    if (typeof node === 'string' && /^\s*(?:\{|\[)/.test(node)) node = parseBody(node);
+    if (!node || typeof node !== 'object') continue;
+    if (!Array.isArray(node)) visit(node, group);
+    var keys = Object.keys(node);
+    for (var i = keys.length - 1; i >= 0; i--) {
+      var key = keys[i];
+      stack.push([node[key], groups && groups.get(key) || group]);
     }
-    Object.keys(v).forEach(function (k2) { visit(v[k2], depth + 1); });
   }
-  // data 可能是字符串化 JSON
-  var node = root;
-  if (typeof node === 'string') node = parseBody(node);
-  visit(node, 0);
-  return out;
 }
 
-/**
- * 把 queryAllUserDoorByCache（或 queryUserDoorByCache）的 data 折叠成扁平门列表
- * 顺序：常用 → 小区大门 → 楼栋单元门 → 自定义门，去重。
- */
-function normalizeDoors(data) {
-  var root = data && data.data !== undefined ? data.data : data;
-  if (!root || typeof root !== 'object') return [];
-  var groups = [
-    ['common', ['commonlyUsedDoor', 'userDoorDTOS', 'userDoorDTOs', 'userDoorList']],
-    ['gate', ['gateDoorList']],
-    ['building', ['buildingDoorList']],
-    ['custom', ['customDoorList']]
-  ];
-  var seen = {};
-  var out = [];
-  groups.forEach(function (g) {
-    g[1].forEach(function (key) {
-      var arr = root[key];
-      if (!Array.isArray(arr)) return;
-      arr.forEach(function (d) {
-        var n = normDoor(d, g[0]);
-        if (!n) return;
-        var k = n.communityId + '/' + n.id;
-        if (seen[k]) return;
-        seen[k] = 1;
-        if (n.type === 'other' && g[0] === 'common') {
-          var u = String(d.doorControlUsefor || d.useFor || '');
-          n.type = u === '01' ? 'gate' : u === '02' ? 'building' : 'common';
-        }
-        if (n.sub) n.name = n.name;
-        out.push(n);
-      });
-    });
+function readCommunities(root) {
+  var ids = new Set();
+  visitRecords(root, function (item) {
+    var id = recordId(item.communityId || item.communityID);
+    if (id) ids.add(id);
   });
-  return out;
+  return Array.from(ids);
+}
+
+function normalizeDoors(data, communityId) {
+  var scopedId = recordId(communityId), seen = new Set(), doors = [];
+  visitRecords(data, function (item, group) {
+    var door = normDoor(item, group, scopedId);
+    if (!door) return;
+    var key = door.communityId + '/' + door.id;
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (door.type === 'other' && group === 'common') door.type = 'common';
+    doors.push(door);
+  }, doorGroups);
+  return doors;
 }
 
 function typeLabel(t) {

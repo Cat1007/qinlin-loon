@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  var API = 'api/';   // 相对路径：不依赖根目录，避免 Loon 侧任何重写差异
+  var API = '/api/';   // 所有接口均由当前源的 Loon 规则接管。
 
   var app = document.getElementById('app');
 
@@ -20,6 +20,8 @@
     state: null,
     doors: [],
     busy: '',
+    syncStatus: '',
+    syncNote: '',
     sheet: false,
     step: 'mobile',
     mobile: '',
@@ -65,7 +67,7 @@
     }
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = null;
-    if (ctrl) { opt.signal = ctrl.signal; timer = setTimeout(function () { ctrl.abort(); }, 16000); }
+    if (ctrl) { opt.signal = ctrl.signal; timer = setTimeout(function () { ctrl.abort(); }, path === 'sync' ? 29000 : 16000); }
     return fetch(API + path, opt)
       .then(function (r) { return r.text(); })
       .then(function (t) {
@@ -157,8 +159,9 @@
       return (
         '<div class="empty">' +
           '<span class="emptyico">' + ICO.key + '</span>' +
-          '<p class="big">登录一次，从此点开就走</p>' +
-          '<p class="sub">用本人手机号验证，登录会话保存在本机 Loon，不会返回给网页。</p>' +
+          (S.syncStatus === 'expired'
+            ? '<p class="big">需要重新登录</p><p class="sub" role="alert">' + esc(S.syncNote) + '</p>'
+            : '<p class="big">登录一次，从此点开就走</p><p class="sub">用本人手机号验证，登录会话保存在本机 Loon，不会返回给网页。</p>') +
           '<button class="primary" id="btn-bind">用手机号登录</button>' +
         '</div>'
       );
@@ -167,13 +170,21 @@
       return '<div class="grid"><div class="sk tile"></div><div class="sk tile"></div><div class="sk tile"></div><div class="sk tile"></div></div>';
     }
     var list = state.doors || [];
+    var pending = S.syncStatus === 'pending';
+    var failed = S.syncStatus === 'failed';
+    var synced = S.syncStatus === 'done' || state.doorsFetchedAt;
+    var retry = failed || !!S.syncNote;
+    var syncButton = '<button class="' + (list.length ? 'mini' : 'primary') + '" id="btn-sync"' + (pending ? ' disabled' : '') + '>' +
+      (pending ? '同步中…' : retry ? '重试同步' : synced ? '重新同步' : '同步门列表') + '</button>';
     if (!list.length) {
-      return '<div class="empty"><p class="big">还没有门</p><p class="sub">从云端同步一次门列表。</p><button class="primary" id="btn-sync">同步</button></div>';
+      var title = pending ? '正在同步门列表' : failed ? '门列表同步失败' : S.syncNote ? '门列表未完全同步' : synced ? '暂无已授权的门' : '尚未同步门列表';
+      var detail = S.syncNote || (pending ? '正在查询此账号已授权的门。' : synced ? '本次同步未找到此账号已授权的门。' : '从云端同步一次门列表。');
+      return '<div class="empty"><p class="big">' + title + '</p><p class="sub" role="status">' + esc(detail) + '</p>' + syncButton + '</div>';
     }
     var favs = favSet(state.favorites);
     var mine = list.filter(function (d) { return favs[keyOf(d)]; });
     var rest = list.filter(function (d) { return !favs[keyOf(d)]; });
-    var html = '';
+    var html = S.syncNote ? '<p class="err" role="status">' + (failed ? '门列表同步失败：' : '') + esc(S.syncNote) + '</p>' : '';
 
     if (mine.length) {
       html += '<div class="split"><span>常用</span><span>' + mine.length + (rest.length ? '' : ' · 全部门') + '</span></div>';
@@ -187,7 +198,7 @@
       html += '<div class="list">' + rest.map(function (d) { return doorRow(d, state); }).join('') + '</div>';
     }
 
-    return html + '<p class="foot"><span class="led on"></span>点星星设为常用 · 每 6 小时后台续期</p>';
+    return html + '<p class="foot"><span class="led on"></span>点星星设为常用 · 每 6 小时后台续期 ' + syncButton + '</p>';
   }
 
   function loginSheet() {
@@ -215,8 +226,10 @@
   }
 
   /* ---------- 动作 ---------- */
-  function refresh(force) {
-    return api('state', force ? { fresh: 1 } : null).then(function (r) {
+  function refresh() {
+    var version = syncVersion;
+    return api('state').then(function (r) {
+      if (version !== syncVersion) return r;
       if (r && r.session !== undefined) {
         S.state = r;
         S.doors = r.doors || [];
@@ -228,6 +241,37 @@
       }
       paint();
       return r;
+    });
+  }
+
+  // 换号后仍在途的旧同步不能覆盖新会话；同一会话连点只发一个请求。
+  var syncVersion = 0;
+  function syncDoors(newSession) {
+    if (!newSession && S.syncStatus === 'pending') return;
+    var version = ++syncVersion;
+    S.syncStatus = 'pending'; S.syncNote = '';
+    paint();
+    function fail(r) {
+      if (r && r.code === 'NO_SESSION') {
+        S.syncStatus = 'expired'; S.syncNote = '会话已失效，请用本人手机号重新登录。';
+        S.state = { mode: S.state && S.state.mode, session: '' }; S.doors = [];
+        showLogin();
+        toast(S.syncNote, 'bad');
+      } else {
+        S.syncStatus = 'failed'; S.syncNote = (r && r.msg) || '未能取得门列表，请重试。';
+        paint();
+      }
+    }
+    return api('sync', {}).then(function (r) {
+      if (version !== syncVersion) return;
+      if (!r || !r.ok) return fail(r);
+      return refresh().then(function (state) {
+        if (version !== syncVersion) return;
+        if (!state || state.session === undefined) return fail(state);
+        if (!state.session) return fail({ code: 'NO_SESSION' });
+        S.syncStatus = 'done'; S.syncNote = r.msg || '';
+        paint();
+      });
     });
   }
 
@@ -273,8 +317,11 @@
       S.submitting = false;
       if (r.ok) {
         S.sheet = false;
+        // 切换账号后不沿用上一账号的门；读取新状态前只显示同步进度。
+        S.state = { mode: S.state && S.state.mode, session: 'bound', doors: [] }; S.doors = [];
+        S.loading = false;
         toast('登录成功', 'ok');
-        refresh(true).then(function () { if (!(S.doors || []).length) api('sync', {}).then(function () { refresh(true); }); });
+        syncDoors(true);
       } else {
         S.err = r.msg || '登录失败';
         paint();
@@ -312,7 +359,7 @@
       case 'btn-bind': case 'btn-account': showLogin(); break;
       case 'btn-cancel': closeLogin(); break;
       case 'btn-submit': submit(); break;
-      case 'btn-sync': toast('同步中…'); api('sync', {}).then(function () { refresh(true); }); break;
+      case 'btn-sync': syncDoors(); break;
     }
   });
 
@@ -335,7 +382,7 @@
   });
 
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && S.state && S.state.session) refresh();
+    if (!document.hidden && S.state && S.state.session && S.syncStatus !== 'pending') refresh();
   });
 
   refresh();

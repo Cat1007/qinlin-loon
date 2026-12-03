@@ -103,7 +103,9 @@ async function run(rule, { request, store = {}, argument = { demo: true }, upstr
           calls.push(opts);
           const url = new URL(opts.url), target = url.origin + url.pathname;
           if (!Object.hasOwn(upstream, target)) { unexpected.push(target); return cb({ error: '禁止出网' }, null, ''); }
-          cb(null, { status: 200 }, JSON.stringify(upstream[target]));
+          const fixture = upstream[target];
+          if (typeof fixture === 'function') return fixture(cb);
+          cb(null, { status: 200 }, JSON.stringify(fixture));
         } },
         // HTTP stub 同步回调，不等待或触发业务的网络超时；由宿主 deadline 验证异步 $done。
         setTimeout: () => 1, clearTimeout: () => {}, $done: resolve
@@ -209,6 +211,88 @@ function fixtureBundle(action) {
   return fixtureBundles[action];
 }
 const md5 = text => crypto.createHash('md5').update(text).digest('hex').toUpperCase();
+
+async function liveSync(plugin, options) {
+  const gateway = 'https://mobileapi3.qinlinkeji.com/api/app/user/v2/';
+  const communityPath = gateway + 'communityInfo', doorPath = gateway + 'queryUserDoorByCacheNew';
+  const communities = { list: [{ communityId: 71 }, { communityId: '71' }, { id: 'not-a-community' }] };
+  const doors = { buildings: [
+    { units: [{ doorControlId: 81, doorName: '单元门' }, { doorControlId: '81', communityId: '71' }] },
+    { units: JSON.stringify([{ doorControlId: '82', communityId: 71 }, { id: 'not-a-door' }, { doorControlId: 83, communityId: 72 }]) }
+  ] };
+  const sync = (community, door) => api(plugin, 'sync', {}, { ...options, upstream: {
+    [communityPath]: community, ...(door === undefined ? {} : { [doorPath]: door })
+  } });
+  const state = async () => (await api(plugin, 'state', undefined, options)).data;
+  const ok = [{ success: true }, { code: 0 }, { code: '0' }, { code: 201 }, { code: '206' }];
+  for (const [i, envelope] of ok.entries()) {
+    const result = await sync({ ...envelope, data: communities }, { ...ok[(i + 1) % ok.length], data: doors });
+    assert.equal(result.data.ok, true, '同步应接受成功响应：' + result.data.msg);
+    const pairs = result.data.doors.map(d => [d.id, d.communityId]).sort();
+    assert.deepEqual(pairs, [['81', '71'], ['82', '71']], '只保留当前已授权小区的门并去重');
+    assert.deepEqual((await state()).doors, result.data.doors, '独立状态路由读取本次同步结果');
+    assert.equal(result.calls.length, 2, '重复的授权小区只能查询一次');
+    for (const post of result.calls) assert.deepEqual([...new URL(post.url).searchParams], [['sessionId', fakeSession]]);
+    const [communityPost, doorPost] = result.calls;
+    assert.equal(new URL(communityPost.url).pathname, new URL(communityPath).pathname);
+    assert.match(communityPost.headers['Content-Type'], /^application\/json\b/i);
+    const fields = JSON.parse(communityPost.body);
+    assert.equal(fields.method, 'communityInfo');
+    assert.equal(typeof fields.timestamp, 'number');
+    const boundary = /^multipart\/form-data;\s*boundary=([^;]+)$/i.exec(doorPost.headers['Content-Type']);
+    assert.ok(boundary, '门列表应使用 multipart/form-data');
+    assert.ok(doorPost.body.includes('--' + boundary[1] + '\r\nContent-Disposition: form-data; name="communityId"\r\n\r\n71\r\n'));
+  }
+
+  let replies = 0;
+  const partial = await sync({ code: 0, data: { list: JSON.stringify([{ communityId: '71' }, { communityId: '72' }]) } }, cb => {
+    const result = replies++ === 0 ? { code: 0, data: doors } : { code: 503, msg: '服务不可用' };
+    cb(null, { status: 200 }, JSON.stringify(result));
+  });
+  assert.equal(partial.data.ok, true);
+  assert.match(partial.data.msg, /部分小区.*服务不可用/);
+  assert.deepEqual(partial.data.doors.map(d => d.communityId), ['71', '71']);
+  assert.deepEqual((await state()).doors, partial.data.doors);
+
+  for (const [community, door] of [[{ code: 0, data: [] }], [{ code: 0, data: communities }, { code: 0, data: [] }]]) {
+    const { data } = await sync(community, door);
+    assert.equal(data.ok, true, '授权小区或门为空不是请求失败：' + data.msg);
+    assert.deepEqual(data.doors, []);
+    assert.deepEqual((await state()).doors, []);
+  }
+
+  const granted = { code: 0, data: communities };
+  const offline = cb => cb({ error: 'fixture offline' }, null, '');
+  for (const [community, door, stage] of [
+    [{ success: false, code: 200, data: communities }, undefined, /小区|社区|communityInfo/i],
+    [offline, undefined, /小区|社区|communityInfo/i],
+    [granted, { success: false, code: 0, data: doors }, /门|queryUserDoorByCacheNew/i],
+    [granted, { success: true, code: 403, data: doors }, /门|queryUserDoorByCacheNew/i],
+    [granted, offline, /门|queryUserDoorByCacheNew/i]
+  ]) {
+    const { data } = await sync(community, door);
+    assert.equal(data.ok, false, '被拒或请求失败不能读取该响应中的数据');
+    assert.match(data.msg, stage, '应说明出错的请求阶段');
+    assert.deepEqual((await state()).doors, []);
+  }
+
+  // 单独复制已登录存储，两个 401 场景都从有效授权开始，不影响之后的显式退出测试。
+  for (const [community, door] of [
+    [{ success: true, code: '401', data: communities }],
+    [granted, cb => cb(null, { status: 401 }, JSON.stringify({ success: true, data: doors }))]
+  ]) {
+    const expired = { ...options, store: { ...options.store } };
+    const upstream = { [communityPath]: community, ...(door === undefined ? {} : { [doorPath]: door }) };
+    const { data } = await api(plugin, 'sync', {}, { ...expired, upstream });
+    assert.equal(data.ok, false);
+    assert.equal(data.code, 'NO_SESSION');
+    const after = (await api(plugin, 'state', undefined, expired)).data;
+    assert.equal(after.session, '');
+    assert.deepEqual(after.doors, []);
+    assert.equal((await api(plugin, 'sync', {}, expired)).calls.length, 0, '失效后重试不能联网');
+  }
+}
+
 async function liveFlow(plugin, demoBuild) {
   const legacyDoor = { id: 'old-door', communityId: 'old-community' };
   const options = { store: { 'qinlin.session': 'app:' + 'f'.repeat(32), 'qinlin.doors': JSON.stringify([legacyDoor]) }, argument: { demo: false } };
@@ -217,6 +301,10 @@ async function liveFlow(plugin, demoBuild) {
   assert.equal(initial.mode, 'live');
   assert.deepEqual(initial.doors, []);
   assert.equal(initial.session, '', '不能采用旧插件曾捕获的会话');
+  const unbound = await api(plugin, 'sync', {}, options);
+  assert.equal(unbound.data.ok, false);
+  assert.equal(unbound.data.code, 'NO_SESSION');
+  assert.equal(unbound.calls.length, 0, '未登录时手动同步不能联网');
   const smsBody = { mobile };
   const loginBody = { mobile, code: '739281' };
   if (demoBuild) {
@@ -270,6 +358,7 @@ async function liveFlow(plugin, demoBuild) {
   const denied = (await api(plugin, 'open', { doorId: legacyDoor.id, communityId: legacyDoor.communityId }, options)).data;
   assert.equal(denied.ok, false, '旧缓存条目不授予新会话开门权限');
   assert.equal(denied.code, 'NO_DOOR');
+  await liveSync(plugin, options);
   assert.equal((await api(plugin, 'logout', {}, options)).data.ok, true);
   assert.equal((await state()).session, '');
 }
@@ -280,7 +369,7 @@ async function liveFlow(plugin, demoBuild) {
     await staticAndBackground(plugin);
     await demoFlow(plugin);
     await liveFlow(plugin, plugins[0].defaultDemo);
-    console.log(`${plugin.file}: 路由、静态资源、演示及短信登录已通过（离线）`);
+    console.log(`${plugin.file}: 路由、静态资源、演示、短信登录及手动同步已通过（离线）`);
   }
   if (plugins[0].defaultDemo) console.log('演示构建未含真实常量：签名回归使用相同入口与内存测试常量。');
 })().catch(err => { console.error(err); process.exitCode = 1; });

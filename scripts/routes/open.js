@@ -364,13 +364,15 @@
     var signed = signParams(biz || {}, token, md5hex, nowMs);
     var mode = opt.mode || "json";
     var q = { sessionId: token };
-    for (var k in signed) q[k] = signed[k];
+    if (!opt.listQuery) {
+      for (var k in signed) q[k] = signed[k];
+    }
     var url = GW + path + "?" + toQuery(q);
-    var headers = commonHeaders(token);
+    var headers = commonHeaders(opt.listQuery ? "" : token);
     var body = "";
     if (mode === "json") {
       headers["Content-Type"] = "application/json; charset=utf-8";
-      body = JSON.stringify(signed);
+      body = JSON.stringify(opt.listQuery ? Object.assign({}, signed, { timestamp: nowMs }) : signed);
     } else if (mode === "multipart") {
       var boundary = "qinlin-open-" + randomDigits(6) + Date.now().toString(36);
       headers["Content-Type"] = "multipart/form-data; boundary=" + boundary;
@@ -384,13 +386,21 @@
       try {
         $httpClient.post({ url, headers, body }, function(err, resp, data) {
           clearTimeout(timer);
-          if (err) return resolve({ code: -1, ok: false, msg: "网络错误：" + (err.error || err.message || err) });
+          if (err) return resolve({ code: -1, ok: false, msg: opt.listQuery ? "网络请求失败" : "网络错误：" + (err.error || err.message || err) });
           var text = clip(data);
           var parsed = parseBody(text);
           var code = parsed && parsed.code !== void 0 ? parsed.code : -3;
+          var status = resp && Number(resp.status);
+          var ok = code === 0;
+          if (opt.listQuery) {
+            if (typeof code === "string" && /^\d+$/.test(code)) code = Number(code);
+            ok = !!parsed && parsed.success !== false && (parsed.success === true || code === 0 || code >= 200 && code < 300);
+            if (code >= 400 || status && (status < 200 || status >= 300)) ok = false;
+            if (status === 401) code = 401;
+          }
           resolve({
             code,
-            ok: code === 0,
+            ok,
             data: parsed ? parsed.data : null,
             msg: parsed && (parsed.message || parsed.msg) || "",
             raw: text,
